@@ -54,7 +54,41 @@ Do not start a worker for a task that takes fewer steps than writing its brief. 
 
 ## Your own seat
 
-The session that coordinates is not a worker, and you cannot change your own model; the user sets it. The research behind this guide recommends `claude-mythos-5-2` at `medium` for the coordinator (`high` for large plans), with `claude-fable-5-2` as the backup. If you are running on something else, carry on and follow the same tables.
+The session that coordinates is not a worker, and you cannot change your own model. The installer sets a default for this repository: `.claude/settings.json` names `claude-opus-5-6` at `high` for Claude sessions here, unless that file already named a model or an effort, which stay as they were. The file is committed with the guide, so every clone has it; where the guide was installed with `--local-only`, the entry is in `.claude/settings.local.json` instead. The user changes it there, and a person's own `.claude/settings.local.json` wins over the shared file. A session started with a model of its own, as every worker is, uses neither. If you are running on something else, carry on and follow the same tables.
+
+Opus is the seat for ordinary work. If you are a Claude session that coordinates, hand the work to a stronger lead when it is a plan that will run for days, or one of more than about ten workers whose results depend on each other. Do it before the work starts, not midway. Do not do it if you are a worker, if you already run on `claude-mythos-5-2` or `claude-fable-5-2`, or if the user has said which model should coordinate. The lead is a separate conversation, and it knows only what your hand-over tells it.
+
+1. Find the lead: the first of `claude-mythos-5-2` and `claude-fable-5-2` that this workspace offers. If it offers neither, or the list cannot be read, stay in your seat.
+
+   ```sh
+   orca="${ORCA_CLI_COMMAND:-orca}"
+   lead=""
+   offered="$("$orca" agent models --agent claude --worktree current)" || offered=""
+   for model in claude-mythos-5-2 claude-fable-5-2; do
+     if printf '%s\n' "$offered" | grep -q "^$model[[:space:]]"; then lead="$model"; break; fi
+   done
+   ```
+
+2. Write the hand-over to a file outside the repository, as you would a worker's brief, and keep its path in `brief_path`. Begin it with: "You are taking over as the session that coordinates this work. Before anything else, reply with one line that starts `Taking over` and names the model you run on." Then give the user's request in their own words; the workspace and branch; what has been decided, and what the user has and has not approved; what is done and where it is; workers still running, with their dispatch IDs; what is open, and what comes next. Leave keys and passwords out.
+
+3. Start the lead. Use `medium`, or `high` when the plan itself is the hard part.
+
+   ```sh
+   brief="$(cat "$brief_path")" && [ -n "$brief" ] &&
+     "$orca" agent launch --agent claude --worktree current \
+       --model "$lead" --effort medium --prompt "$brief" --focus --json
+   ```
+
+   Keep the `sessionId` from the reply in `session_id`. If the command fails or times out, do not start a second one: do what its error says, which for a lost reply is the same command with `--retry-launch`.
+
+4. Confirm that the lead took over, with `"$orca" agent read "$session_id"`. A launch succeeds even when the model cannot be used, so the reply to the launch is not enough.
+   - It shows the `Taking over` line, and the line names the model you chose: go to step 5.
+   - It says the model could not be used: nothing was started. If the other model is offered, start the lead on that one, once.
+   - Neither yet: wait half a minute and read once more. If it is still neither, the lead may yet start late, so do not carry on as if it had not: tell the user that the hand-over is not confirmed and which tab it is in, and do no more work on the task until they say which session continues.
+
+5. Tell the user in one line that the work continues in the new tab, and do no more work on the task.
+
+Why Opus and not the stronger model throughout: the research behind this guide found two cost tests of the lead seat, both of the 5.5 generation, and in each a Fable-class lead cost more for the same result. The case for the stronger lead is the vendor's positioning and runs of many workers over days, which is where the hand-over applies. Checked on 2026-12-24: a Claude session that Orca started in a repository whose `.claude/settings.json` named a model ran on that model, and in Claude Code a model in `.claude/settings.local.json` won over the shared file; a launch as in step 3 started a session on `claude-mythos-5-2` that had this guide's pointer block; a session started with the opening line of step 2 answered with its `Taking over` line, which a read straight after the launch did not yet show and a read half a minute later did; and a launch with a model that cannot be used succeeded and left a session that only said so. `--focus` was not part of those runs, a real hand-over of work in progress was not made, and what the seat costs and how well it coordinates were not measured here.
 
 ## Keeping this current
 

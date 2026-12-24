@@ -344,7 +344,7 @@ no "I8 no temporary files left" leftovers "$W/r1"
 
 repo "$W/r2"
 printf '# my last comment' > "$W/r2/.git/info/exclude"
-printf '# my last comment\n/.orca/\n/CLAUDE.md\n/AGENTS.md\n' > "$W/expected"
+printf '# my last comment\n/.orca/\n/CLAUDE.md\n/AGENTS.md\n/.claude/settings.local.json\n' > "$W/expected"
 run --local-only "$W/r2"
 yes "I8b no final newline: rule on its own line" same "$W/expected" "$W/r2/.git/info/exclude"
 yes "I8b nothing shows up" ignored "$W/r2" .
@@ -561,13 +561,13 @@ mkdir "$W/cd/run/t"
 (cd "$W/cd/run" && CDPATH=. bash .orca/install.sh t > "$W/out" 2>&1; echo $? > "$W/rc")
 yes "I9c the installer finds its own files too" same "$TPL/.orca/README.md" "$W/cd/run/t/.orca/README.md"
 
-# I10 a brand-new repository with no commits gets the guide and nothing else from here
+# I10 a brand-new repository with no commits gets the guide and nothing else from here (the model file has I12)
 names() { ls -A "$1" | LC_ALL=C sort | tr '\n' ' '; }
 plain() { [ -f "$1" ] && [ ! -L "$1" ]; }
 # Written out here, and not read from the installer, so that a file it drops or adds shows up.
 installed="README.md check.sh install.sh mcp-and-media.md mcp-servers.json openai-key.sh pointer.md routing.md setup.md workers.md"
 repo "$W/fresh"
-run "$W/fresh"
+run --no-model "$W/fresh"
 wantrc "I10 new repository: exit 0" 0
 no "I10 new repository: the installer commits nothing" git -C "$W/fresh" rev-parse -q --verify HEAD
 yes "I10 new repository: holds the guide and the two pointer files only" [ "$(names "$W/fresh")" = ".git .orca AGENTS.md CLAUDE.md " ]
@@ -599,6 +599,356 @@ if [ "$(git -C "$W/fresh" config core.filemode)" != false ]; then
   for f in CLAUDE.md AGENTS.md; do
     yes "I10 new repository: $f is committed as an ordinary file" [ "$(git -C "$W/fresh" ls-tree HEAD "$f" | cut -c1-6)" = 100644 ]
   done
+fi
+
+# I11 a CLAUDE.md that is nothing but imports, AGENTS.md among them, gets the block through the import
+imp() { mkdir -p "$W/$1"; printf '@AGENTS.md\n@.claude/working-agreements.md\n' > "$W/$1/CLAUDE.md"; }
+with_block() { { cat "$1"; echo; cat "$PTR"; } > "$2"; } # what the installer makes of a file it appends the block to
+imp i1
+cp "$W/i1/CLAUDE.md" "$W/imports"
+printf '# Agents\n\nRules.\n' > "$W/i1/AGENTS.md"
+with_block "$W/i1/AGENTS.md" "$W/expected"
+run --no-model "$W/i1"
+wantrc "I11 import: exit 0" 0
+want "I11 import: says why CLAUDE.md is left alone" "CLAUDE.md imports AGENTS.md, which holds the block, so it needs none of its own"
+yes "I11 import: CLAUDE.md unchanged" same "$W/imports" "$W/i1/CLAUDE.md"
+yes "I11 import: AGENTS.md is its text and then the block" same "$W/expected" "$W/i1/AGENTS.md"
+yes "I11 import: nothing else was made" [ "$(ls -A "$W/i1" | LC_ALL=C sort | tr '\n' ' ')" = ".orca AGENTS.md CLAUDE.md " ]
+no "I11 import: no temporary files left" leftovers "$W/i1"
+run --no-model "$W/i1"
+yes "I11b second run: CLAUDE.md still unchanged" same "$W/imports" "$W/i1/CLAUDE.md"
+want "I11b second run: AGENTS.md refreshed" "refreshed the block in AGENTS.md"
+yes "I11b second run: AGENTS.md unchanged" same "$W/expected" "$W/i1/AGENTS.md"
+imp i2
+run --no-model "$W/i2"
+yes "I11c no AGENTS.md yet: it is created as the block" same "$PTR" "$W/i2/AGENTS.md"
+yes "I11c no AGENTS.md yet: CLAUDE.md unchanged" same "$W/imports" "$W/i2/CLAUDE.md"
+# an earlier install left a block in CLAUDE.md: it is taken out again
+imp i3
+with_block "$W/imports" "$W/i3/CLAUDE.md"
+chmod 640 "$W/i3/CLAUDE.md"
+cp "$PTR" "$W/i3/AGENTS.md"
+run --no-model "$W/i3"
+wantrc "I11d earlier block: exit 0" 0
+want "I11d earlier block: says it was taken out" "took the block out of CLAUDE.md: it imports AGENTS.md, which holds the block"
+yes "I11d earlier block: CLAUDE.md is the two imports again" same "$W/imports" "$W/i3/CLAUDE.md"
+yes "I11d earlier block: permissions kept" [ "$(mode "$W/i3/CLAUDE.md")" = "-rw-r-----" ]
+yes "I11d earlier block: AGENTS.md keeps its block" same "$PTR" "$W/i3/AGENTS.md"
+no "I11d earlier block: no temporary files left" leftovers "$W/i3"
+# takeout "label" "CLAUDE.md before, as printf %b takes it, with BLOCK where the block is" "CLAUDE.md after"
+takeout() {
+  rm -rf "$W/out-of"; mkdir "$W/out-of"
+  printf '%b' "${2%%BLOCK*}" > "$W/out-of/CLAUDE.md"
+  cat "$PTR" >> "$W/out-of/CLAUDE.md"
+  printf '%b' "${2#*BLOCK}" >> "$W/out-of/CLAUDE.md"
+  printf '%b' "$3" > "$W/expected"
+  run --no-model "$W/out-of"
+  yes "I11e $1" same "$W/expected" "$W/out-of/CLAUDE.md"
+  yes "I11e $1: AGENTS.md holds the block" same "$PTR" "$W/out-of/AGENTS.md"
+}
+takeout "block in the middle: the imports around it stay, one empty line apart" '@AGENTS.md\n\nBLOCK\n@docs/more.md\n' '@AGENTS.md\n\n@docs/more.md\n'
+takeout "an import straight after the block does not join the line before" '@AGENTS.md\n\nBLOCK@docs/more.md\n' '@AGENTS.md\n\n@docs/more.md\n'
+takeout "block at the top: only the import is left" 'BLOCK@AGENTS.md\n' '@AGENTS.md\n'
+takeout "no empty line before the block: nothing else goes" '@AGENTS.md\nBLOCK' '@AGENTS.md\n'
+takeout "a line of spaces before the block is not the installer's and stays" '@AGENTS.md\n  \nBLOCK' '@AGENTS.md\n  \n'
+takeout "Windows line ends are kept" '@AGENTS.md\r\n\r\nBLOCK@docs/more.md\r\n' '@AGENTS.md\r\n\r\n@docs/more.md\r\n'
+# which files count as nothing but imports
+# form "label" yes|no "content, as printf %b takes it"
+form() {
+  rm -rf "$W/form"; mkdir "$W/form"
+  printf '%b' "$3" > "$W/form/CLAUDE.md"
+  cp "$W/form/CLAUDE.md" "$W/before"
+  run --no-model "$W/form"
+  if [ "$2" = yes ]; then
+    yes "I11f $1: counts, so CLAUDE.md is left as it was" same "$W/before" "$W/form/CLAUDE.md"
+  else
+    with_block "$W/before" "$W/expected"
+    yes "I11f $1: does not count, so CLAUDE.md gets the block after its own text" same "$W/expected" "$W/form/CLAUDE.md"
+  fi
+  yes "I11f $1: AGENTS.md holds the block" same "$PTR" "$W/form/AGENTS.md"
+}
+form "the one line" yes '@AGENTS.md\n'
+form "with ./ in front" yes '@./AGENTS.md\n'
+form "spaces after it and Windows line ends" yes '@AGENTS.md  \r\n@docs/x.md\r\n'
+form "last line without a newline" yes '@docs/x.md\n@AGENTS.md'
+form "empty lines and other imports around it" yes '\n@~/notes.md\n\n@AGENTS.md\n \t\n@.claude/working-agreements.md\n'
+form "a heading as well" no '# Rules\n@AGENTS.md\n'
+form "a sentence as well" no 'Follow these.\n\n@AGENTS.md\n'
+form "in a sentence" no 'See @AGENTS.md for the rules.\n'
+form "inside a code block" no '```\n@AGENTS.md\n```\n'
+form "after a code block that is closed" no '```\ncode\n```\n@AGENTS.md\n'
+form "after a longer fence that a shorter one does not close" no '````\n```\n@AGENTS.md\n'
+form "inside a ~~~ block" no '~~~\n@AGENTS.md\n~~~\n'
+form "inside an HTML comment" no '<!--\n@AGENTS.md\n-->\n'
+form "inside front matter" no '---\nkey: "start\n@AGENTS.md\nend"\n---\n'
+form "indented" no '    @AGENTS.md\n'
+form "in a list" no '- @AGENTS.md\n'
+form "in a code span" no '`@AGENTS.md`\n'
+form "a file of that name elsewhere" no '@docs/AGENTS.md\n'
+form "a longer name" no '@AGENTS.md.bak\n'
+form "two paths on the line" no '@AGENTS.md @docs/x.md\n'
+form "old Mac line ends" no '@docs/x.md\r@AGENTS.md\r'
+form "a byte order mark in front" no '\0357\0273\0277@AGENTS.md\n'
+# a NUL byte after the name: printf %b cannot carry one in an argument, so the file is written directly
+rm -rf "$W/form"; mkdir "$W/form"
+printf '@AGENTS.md\000rest\n' > "$W/form/CLAUDE.md"
+run --no-model "$W/form"
+yes "I11f a NUL byte after the name: does not count, so CLAUDE.md gets the block" [ "$(blocks "$W/form/CLAUDE.md")" = 1 ]
+# the import is inside the block itself: nothing outside it imports AGENTS.md
+rm -rf "$W/form"; mkdir "$W/form"
+{ sed -n 1p "$PTR"; echo '@AGENTS.md'; sed 1d "$PTR"; } > "$W/form/CLAUDE.md"
+run --no-model "$W/form"
+yes "I11g import only inside the block: CLAUDE.md keeps a block, refreshed" same "$PTR" "$W/form/CLAUDE.md"
+wantnot "I11g import only inside the block: nothing taken out" "took the block out"
+# AGENTS.md cannot end up with one whole block: CLAUDE.md is treated like any other file
+imp i7
+printf '%s\nhalf a block\n' "$START" > "$W/i7/AGENTS.md"
+cp "$W/i7/AGENTS.md" "$W/before"
+with_block "$W/imports" "$W/expected"
+run --no-model "$W/i7"
+yes "I11h damaged AGENTS.md: CLAUDE.md gets its own block" same "$W/expected" "$W/i7/CLAUDE.md"
+yes "I11h damaged AGENTS.md: left as it was" same "$W/before" "$W/i7/AGENTS.md"
+want "I11h damaged AGENTS.md: warned" "warning: AGENTS.md does not hold one start marker followed by one end marker"
+imp i8
+with_block "$W/imports" "$W/i8/CLAUDE.md"
+cp "$W/i8/CLAUDE.md" "$W/expected"
+mkdir "$W/i8/AGENTS.md"
+run --no-model "$W/i8"
+yes "I11i AGENTS.md cannot be written: the block in CLAUDE.md stays" same "$W/expected" "$W/i8/CLAUDE.md"
+wantnot "I11i AGENTS.md cannot be written: nothing taken out" "took the block out"
+wantrc "I11i AGENTS.md cannot be written: exit 1" 1
+imp i9
+printf '@AGENTS.md\n%s\n' "$START" > "$W/i9/CLAUDE.md"
+cp "$W/i9/CLAUDE.md" "$W/expected"
+run --no-model "$W/i9"
+yes "I11j half a block in CLAUDE.md: left unchanged" same "$W/expected" "$W/i9/CLAUDE.md"
+want "I11j half a block in CLAUDE.md: warned" "warning: CLAUDE.md does not hold one start marker followed by one end marker"
+# a guide whose own pointer.md is damaged installs nothing, so no file loses a whole block
+for damage in "no end marker" "no mention of the guide" "the guide named after the block only" "no newline at the end"; do
+  rm -rf "$W/halfguide" "$W/i10"
+  mkdir "$W/halfguide"
+  cp -R "$TPL/.orca" "$W/halfguide/.orca"
+  case "$damage" in
+    "no end marker") grep -vxF -- "$END" "$PTR" > "$W/halfguide/.orca/pointer.md" ;;
+    "no mention of the guide") grep -vF -- '.orca/README.md' "$PTR" > "$W/halfguide/.orca/pointer.md" ;;
+    "the guide named after the block only") printf '%s\n%s\nSee .orca/README.md\n' "$START" "$END" > "$W/halfguide/.orca/pointer.md" ;;
+    *) printf '%s' "$(cat "$PTR")" > "$W/halfguide/.orca/pointer.md" ;;
+  esac
+  imp i10
+  with_block "$W/imports" "$W/i10/CLAUDE.md"
+  cp "$W/i10/CLAUDE.md" "$W/expected"
+  printf '# Agents\n' > "$W/i10/AGENTS.md"
+  bash "$W/halfguide/.orca/install.sh" --no-model "$W/i10" > "$W/out" 2>&1; echo $? > "$W/rc"
+  wantrc "I11k damaged pointer.md ($damage): exit 1" 1
+  want "I11k damaged pointer.md ($damage): says so" "the guide's own pointer.md does not hold one whole block"
+  yes "I11k damaged pointer.md ($damage): CLAUDE.md keeps its whole block" same "$W/expected" "$W/i10/CLAUDE.md"
+  yes "I11k damaged pointer.md ($damage): AGENTS.md untouched" [ "$(cat "$W/i10/AGENTS.md")" = "# Agents" ]
+  yes "I11k damaged pointer.md ($damage): no guide copied" [ ! -e "$W/i10/.orca" ]
+done
+# AGENTS.md cannot be written when its turn comes: CLAUDE.md, which comes after it, keeps its block
+if [ "$(id -u)" != 0 ]; then
+  imp i14
+  bash "$INS" --no-model "$W/i14" > /dev/null 2>&1
+  with_block "$W/imports" "$W/i14/CLAUDE.md"
+  cp "$W/i14/CLAUDE.md" "$W/expected"
+  cp "$W/i14/AGENTS.md" "$W/before"
+  chmod 555 "$W/i14"
+  run --no-model "$W/i14"
+  chmod 755 "$W/i14"
+  no "I11o the write to AGENTS.md fails: exit is not 0" [ "$(cat "$W/rc")" = 0 ]
+  yes "I11o the write to AGENTS.md fails: CLAUDE.md keeps its block" same "$W/expected" "$W/i14/CLAUDE.md"
+  yes "I11o the write to AGENTS.md fails: AGENTS.md is as it was" same "$W/before" "$W/i14/AGENTS.md"
+  wantnot "I11o the write to AGENTS.md fails: nothing taken out" "took the block out"
+else
+  echo "SKIP I11o needs a user who is not root"
+fi
+# a link is never treated as the import layout
+imp i11
+printf '# Agents\n' > "$W/real-agents.md"
+ln -s "$W/real-agents.md" "$W/i11/AGENTS.md"
+with_block "$W/imports" "$W/expected"
+run --no-model "$W/i11"
+yes "I11l AGENTS.md is a link elsewhere: CLAUDE.md gets its own block" same "$W/expected" "$W/i11/CLAUDE.md"
+wantrc "I11l AGENTS.md is a link elsewhere: exit 1" 1
+# --local-only
+repo "$W/i12"
+printf '@AGENTS.md\n' > "$W/i12/CLAUDE.md"
+git -C "$W/i12" add CLAUDE.md
+commit "$W/i12"
+run --local-only --no-model "$W/i12"
+wantrc "I11m local-only: exit 0" 0
+want "I11m local-only: AGENTS.md is kept out of commits" "kept out of commits: /AGENTS.md"
+wantnot "I11m local-only: no note about CLAUDE.md, which was not touched" "note: CLAUDE.md"
+wantnot "I11m local-only: no rule for CLAUDE.md" "kept out of commits: /CLAUDE.md"
+yes "I11m local-only: git shows nothing" [ "$(git -C "$W/i12" status --porcelain 2>&1; echo "rc=$?")" = "rc=0" ]
+repo "$W/i13"
+with_block "$W/imports" "$W/i13/CLAUDE.md"
+git -C "$W/i13" add CLAUDE.md
+commit "$W/i13"
+run --local-only --no-model "$W/i13"
+want "I11n local-only, block taken out of a tracked file: says what git shows" "note: the block was taken out of CLAUDE.md, which git tracks; git shows any difference from what it has staged"
+yes "I11n local-only: the block is out of the file" same "$W/imports" "$W/i13/CLAUDE.md"
+yes "I11n local-only: git shows the change" [ "$(git -C "$W/i13" status --porcelain)" = " M CLAUDE.md" ]
+
+# I12 the model for Claude sessions in the target: the shared settings file, or the local one with --local-only
+SET=".claude/settings.json"
+LSET=".claude/settings.local.json"
+printf '{\n  "model": "claude-opus-5-6",\n  "effortLevel": "high"\n}\n' > "$W/model.json"
+yes "I12 the guide names the same file, model and effort as the installer writes" grep -qF '`.claude/settings.json` names `claude-opus-5-6` at `high`' "$TPL/.orca/README.md"
+yes "I12 the check looks for the same model" grep -qxF 'seat_model="claude-opus-5-6"' "$TPL/.orca/check.sh"
+mkdir "$W/m1"
+run "$W/m1"
+wantrc "I12 new: exit 0" 0
+want "I12 new: says so" "set the model for Claude sessions in this repository to claude-opus-5-6 at high, in $SET"
+yes "I12 new: the shared file holds the two entries" same "$W/model.json" "$W/m1/$SET"
+yes "I12 new: the personal file is not made" [ ! -e "$W/m1/$LSET" ]
+yes "I12 new: usual permissions" [ "$(mode "$W/m1/$SET")" = "$(mode "$W/plainfile")" ]
+no "I12 new: no temporary files left" leftovers "$W/m1"
+run "$W/m1"
+want "I12 again: left alone, and names what is there" "$SET already names a model for Claude sessions in this repository (claude-opus-5-6); left as it is"
+yes "I12 again: unchanged" same "$W/model.json" "$W/m1/$SET"
+mkdir "$W/m2"
+run --no-model "$W/m2"
+yes "I12 --no-model: no .claude directory" [ ! -e "$W/m2/.claude" ]
+wantnot "I12 --no-model: says nothing about a model" "Claude sessions"
+# settings "label" "file before, as printf %b takes it" "file after" "message"
+settings() {
+  rm -rf "$W/m3"; mkdir -p "$W/m3/.claude"
+  printf '%b' "$2" > "$W/m3/$SET"
+  chmod 600 "$W/m3/$SET"
+  printf '%b' "$3" > "$W/expected"
+  run "$W/m3"
+  yes "I12 $1: the file is exactly as expected" same "$W/expected" "$W/m3/$SET"
+  want "I12 $1: says so" "$4"
+  yes "I12 $1: permissions kept" [ "$(mode "$W/m3/$SET")" = "-rw-------" ]
+  no "I12 $1: no temporary files left" leftovers "$W/m3"
+  wantrc "I12 $1: exit 0" 0
+}
+if command -v jq > /dev/null 2>&1; then
+  ADDED="added the model for Claude sessions in this repository, claude-opus-5-6 at high, to $SET"
+  settings "another model is there" '{"model":"claude-sonnet-5-6"}\n' '{"model":"claude-sonnet-5-6"}\n' "$SET already names a model for Claude sessions in this repository (claude-sonnet-5-6); left as it is"
+  settings "other settings on one line" '{"env":{"A":"b"}}\n' '{\n  "model": "claude-opus-5-6",\n  "effortLevel": "high","env":{"A":"b"}}\n' "$ADDED"
+  settings "other settings over several lines" '{\n  "env": {}\n}\n' '{\n  "model": "claude-opus-5-6",\n  "effortLevel": "high",\n  "env": {}\n}\n' "$ADDED"
+  settings "an effort is there" '{"permissions":{"allow":["Bash(ls:*)"]},"effortLevel":"low"}\n' '{\n  "model": "claude-opus-5-6","permissions":{"allow":["Bash(ls:*)"]},"effortLevel":"low"}\n' "added the model for Claude sessions in this repository, claude-opus-5-6, to $SET; the effort already set there (low) was kept"
+  settings "a key twice and a number too long for some jq: every byte kept" '{"allow":["one"],"allow":["two"],"big":9007199254740993}\n' '{\n  "model": "claude-opus-5-6",\n  "effortLevel": "high","allow":["one"],"allow":["two"],"big":9007199254740993}\n' "$ADDED"
+  settings "Windows line ends are kept" '{\r\n  "env": {}\r\n}\r\n' '{\n  "model": "claude-opus-5-6",\n  "effortLevel": "high",\r\n  "env": {}\r\n}\r\n' "$ADDED"
+  settings "space before the brace" '\n  {"env":{}}' '\n  {\n  "model": "claude-opus-5-6",\n  "effortLevel": "high","env":{}}\n' "$ADDED"
+  SETNEW="set the model for Claude sessions in this repository to claude-opus-5-6 at high, in $SET"
+  settings "an empty file" '' '{\n  "model": "claude-opus-5-6",\n  "effortLevel": "high"\n}\n' "$SETNEW"
+  settings "an object with nothing in it" '{ }\n' '{\n  "model": "claude-opus-5-6",\n  "effortLevel": "high"\n}\n' "$SETNEW"
+  for odd in '{"model":null}' '{"model":7}' '{"model":""}' '{"model":["claude-opus-5-6"]}' '{"model":"\\r"}' '{"model":"two words"}'; do
+    settings "a model entry that is not a name ($odd)" "$odd\n" "$odd\n" "note: the \"model\" entry in $SET is not a model name, so the file was left as it is."
+    want "I12 a model entry that is not a name ($odd): says what to set" '"model": "claude-opus-5-6", "effortLevel": "high"'
+  done
+  for bad in 'not json' '["model"]' '{"model": }' '{"env":{}}\n{}' '{"env":{},}' '{"env":{}} // mine' '{"env":Infinity}' '{"env":[1,NaN]}'; do
+    settings "not one JSON object ($bad)" "$bad\n" "$bad\n" "note: $SET does not hold one JSON object, so it was left as it is."
+  done
+else
+  echo "SKIP I12 the cases that read a settings file need jq"
+fi
+# without jq a file that is already there is left alone
+mkdir "$W/nojq"
+for tool in bash dirname pwd mkdir mktemp cp mv rm rmdir cat ls awk sed grep tr head tail chmod cmp readlink git id; do
+  if [ -x "$(command -v "$tool")" ]; then ln -s "$(command -v "$tool")" "$W/nojq/$tool"; fi
+done
+mkdir -p "$W/m8/.claude"
+printf '{"env":{"A":"b"}}\n' > "$W/m8/$SET"
+cp "$W/m8/$SET" "$W/before"
+PATH="$W/nojq" bash "$INS" "$W/m8" > "$W/out" 2>&1; echo $? > "$W/rc"
+wantrc "I12 no jq: exit 0" 0
+yes "I12 no jq: the file is unchanged" same "$W/before" "$W/m8/$SET"
+want "I12 no jq: says why" "note: $SET is already there and jq is not installed, so it was left as it is."
+want "I12 no jq: says what to set" '"model": "claude-opus-5-6", "effortLevel": "high"'
+mkdir "$W/m9"
+PATH="$W/nojq" bash "$INS" "$W/m9" > "$W/out" 2>&1; echo $? > "$W/rc"
+yes "I12 no jq, no file yet: it is written all the same" same "$W/model.json" "$W/m9/$SET"
+# never through a link, and never over something that is not a file
+mkdir "$W/m10" "$W/elsewhere"
+ln -s "$W/elsewhere" "$W/m10/.claude"
+run "$W/m10"
+want "I12 .claude is a link: refused" "refused: .claude is a symbolic link to $W/elsewhere"
+yes "I12 .claude is a link: nothing written through it" [ -z "$(ls -A "$W/elsewhere")" ]
+wantrc "I12 .claude is a link: exit 1" 1
+yes "I12 .claude is a link: the guide is installed all the same" same "$TPL/.orca/README.md" "$W/m10/.orca/README.md"
+mkdir -p "$W/m11/.claude"
+echo '{}' > "$W/real-settings.json"
+ln -s "$W/real-settings.json" "$W/m11/$SET"
+run "$W/m11"
+want "I12 the settings file is a link: refused" "refused: $SET is a symbolic link"
+yes "I12 the settings file is a link: its target is unchanged" [ "$(cat "$W/real-settings.json")" = "{}" ]
+wantrc "I12 the settings file is a link: exit 1" 1
+mkdir "$W/m12"
+echo x > "$W/m12/.claude"
+run "$W/m12"
+want "I12 .claude is a file: refused" "refused: .claude is not a directory"
+wantrc "I12 .claude is a file: exit 1" 1
+if [ "$(id -u)" != 0 ]; then
+  mkdir -p "$W/m18/.claude"
+  chmod 555 "$W/m18/.claude"
+  run "$W/m18"
+  chmod 755 "$W/m18/.claude"
+  want "I12 .claude cannot be written to: refused" "refused: .claude is a directory you cannot write to"
+  wantrc "I12 .claude cannot be written to: exit 1" 1
+  yes "I12 .claude cannot be written to: the guide is installed all the same" same "$PTR" "$W/m18/CLAUDE.md"
+else
+  echo "SKIP I12 the unwritable directory needs a user who is not root"
+fi
+# in a git repository the shared file is there to be committed with the guide
+repo "$W/m13"
+run "$W/m13"
+wantrc "I12 in git: exit 0" 0
+wantnot "I12 in git: nothing is kept out of commits" "kept out of commits"
+yes "I12 in git: no exclude rule is written" [ -z "$(grep -F '.claude' "$W/m13/.git/info/exclude" 2> /dev/null)" ]
+git -C "$W/m13" add -A
+commit "$W/m13"
+yes "I12 in git: a commit of everything holds the settings file with the guide" [ "$(git -C "$W/m13" ls-tree -r --name-only HEAD -- .claude)" = "$SET" ]
+git clone -q "$W/m13" "$W/m13clone" 2> /dev/null
+yes "I12 in git: a clone has the model without the installer being run there" same "$W/model.json" "$W/m13clone/$SET"
+repo "$W/m14"
+echo '/.claude/' > "$W/m14/.gitignore"
+run "$W/m14"
+want "I12 in git, ignored: says it will not travel" "note: git ignores $SET here, so the model set in it will not reach other clones"
+if command -v jq > /dev/null 2>&1; then
+  repo "$W/m16"
+  mkdir "$W/m16/.claude"
+  printf '{"env":{"A":"b"}}\n' > "$W/m16/$SET"
+  git -C "$W/m16" add "$SET"
+  commit "$W/m16"
+  run "$W/m16"
+  want "I12 in git, a tracked file: says the change shows" "note: $SET is tracked by git, so the model set in it shows up as a change"
+  yes "I12 in git, a tracked file: git shows it" [ "$(git -C "$W/m16" status --porcelain -- .claude)" = " M $SET" ]
+fi
+# --local-only: the personal file, kept out of commits
+repo "$W/m15"
+run --local-only "$W/m15"
+wantrc "I12 local-only: exit 0" 0
+want "I12 local-only: says where the model went" "set the model for Claude sessions in this repository to claude-opus-5-6 at high, in $LSET"
+yes "I12 local-only: the personal file holds the two entries" same "$W/model.json" "$W/m15/$LSET"
+yes "I12 local-only: the shared file is not made" [ ! -e "$W/m15/$SET" ]
+want "I12 local-only: kept out of commits" "kept out of commits: /$LSET"
+yes "I12 local-only: git shows nothing" [ "$(git -C "$W/m15" status --porcelain 2>&1; echo "rc=$?")" = "rc=0" ]
+run --local-only "$W/m15"
+yes "I12 local-only, again: still nothing in git" [ "$(git -C "$W/m15" status --porcelain 2>&1; echo "rc=$?")" = "rc=0" ]
+if command -v jq > /dev/null 2>&1; then
+  repo "$W/m17"
+  mkdir "$W/m17/.claude"
+  printf '{"model":"claude-sonnet-5-6"}\n' > "$W/m17/$LSET"
+  cp "$W/m17/$LSET" "$W/before"
+  run --local-only "$W/m17"
+  yes "I12 local-only, a personal file with its own model: unchanged" same "$W/before" "$W/m17/$LSET"
+  want "I12 local-only, a personal file with its own model: kept out of commits all the same" "kept out of commits: /$LSET"
+  yes "I12 local-only, a personal file with its own model: git shows nothing" [ "$(git -C "$W/m17" status --porcelain 2>&1; echo "rc=$?")" = "rc=0" ]
+  repo "$W/m19"
+  mkdir "$W/m19/.claude"
+  printf '{"env":{"A":"b"}}\n' > "$W/m19/$LSET"
+  git -C "$W/m19" add -f "$LSET"
+  commit "$W/m19"
+  cp "$W/m19/$LSET" "$W/before"
+  run --local-only "$W/m19"
+  want "I12 local-only, a tracked personal file: no model is set, and it says why" "note: git tracks $LSET here, so a model set in it would show up as a change; none was set."
+  yes "I12 local-only, a tracked personal file: unchanged" same "$W/before" "$W/m19/$LSET"
+  yes "I12 local-only, a tracked personal file: git shows nothing" [ "$(git -C "$W/m19" status --porcelain 2>&1; echo "rc=$?")" = "rc=0" ]
+  wantnot "I12 local-only, a tracked personal file: no rule that could not work" "kept out of commits: /$LSET"
 fi
 
 echo "passed=$pass failed=$fail"
