@@ -1,0 +1,45 @@
+# Tests the guide's own scripts (tests/run.sh) on Linux.
+name: Guide tests
+
+on:
+  push:
+    paths:
+      - '.orca/**'
+      - 'tests/**'
+      - '.github/workflows/guide-tests.yml'
+  pull_request:
+    paths:
+      - '.orca/**'
+      - 'tests/**'
+      - '.github/workflows/guide-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run the guide's tests
+        run: bash tests/run.sh
+
+  linux-keyring:
+    # A live run of the key script against a real desktop keyring, with a dummy key.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install a desktop keyring
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libsecret-tools gnome-keyring dbus-x11
+      - name: Store, read and remove a dummy key in a real keyring
+        run: |
+          dbus-run-session -- bash -c '
+            echo -n "selftest" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            bash tests/linux-keyring-live.sh "$PWD"'
