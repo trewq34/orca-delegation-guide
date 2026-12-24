@@ -828,10 +828,46 @@ pointer_block() {
     }
   '
 }
+# imports_only [with-block]: reads a CLAUDE.md on standard input and succeeds if it holds
+# nothing but imports, one of them AGENTS.md: every line is empty or an import and nothing
+# else (@ and a path, from the first column), one of them reads @AGENTS.md or
+# @./AGENTS.md, and the file is no more than 64 KiB. Claude then loads AGENTS.md with the
+# file, and install.sh leaves the block out of CLAUDE.md. Any other line fails the test.
+# With the argument, one whole pointer block may be in the file as well, and its lines are
+# not looked at. install.sh goes by the same rule.
+imports_only() {
+  LC_ALL=C tr '\000' '\001' | LC_ALL=C awk -v block="${1:-}" '
+    { bytes += length($0) + 1; if (bytes > 65536) bad = 1 }
+    { sub(/[ \t]*\r?$/, "") }
+    $0 == "<!-- orca-delegation:start -->" { if (block == "" || starts || ends) bad = 1; starts++; inside = 1; next }
+    $0 == "<!-- orca-delegation:end -->" { if (!inside) bad = 1; ends++; inside = 0; next }
+    inside { next }
+    $0 == "" { next }
+    index($0, "\r") || index($0, "\001") { bad = 1; next }
+    $0 == "@AGENTS.md" || $0 == "@./AGENTS.md" { found = 1; next }
+    /^@[^ \t`<>]+$/ { next }
+    { bad = 1 }
+    END { exit (found && !bad && !inside) ? 0 : 1 }
+  '
+}
 pointer="$target/.orca/pointer.md"
 [ -f "$pointer" ] || pointer="$src/pointer.md"
 expected_block=""
 [ -f "$pointer" ] && expected_block="$(pointer_block < "$pointer")"
+# Whether Claude gets the block through an import: CLAUDE.md is nothing but imports,
+# AGENTS.md among them, and AGENTS.md holds one whole block. As in install.sh, both
+# have to be ordinary files and not links. "also" is the same with a whole block in
+# CLAUDE.md as well, which Claude then loads twice.
+through_import=no
+if [ -f "$target/CLAUDE.md" ] && [ ! -L "$target/CLAUDE.md" ] &&
+  [ -f "$target/AGENTS.md" ] && [ ! -L "$target/AGENTS.md" ] &&
+  pointer_block < "$target/AGENTS.md" > /dev/null; then
+  if imports_only < "$target/CLAUDE.md"; then
+    through_import=yes
+  elif imports_only with-block < "$target/CLAUDE.md"; then
+    through_import=also
+  fi
+fi
 for f in CLAUDE.md AGENTS.md; do
   case "$f" in
     CLAUDE.md) readers="Claude sessions" ;;
@@ -842,7 +878,13 @@ for f in CLAUDE.md AGENTS.md; do
     block="$(pointer_block < "$target/$f")"
     state=$?
   fi
-  if [ "$state" -eq 0 ] && [ "$block" = "${expected_block:-$block}" ]; then
+  if [ "$f" = CLAUDE.md ] && [ "$through_import" = yes ]; then
+    ok "$f imports AGENTS.md, which holds the pointer block"
+  elif [ "$f" = CLAUDE.md ] && [ "$through_import" = also ] && [ "$state" -eq 0 ]; then
+    report LIMITED "$f holds the pointer block and also imports AGENTS.md, which holds it too" \
+      "$readers may load the pointer block twice" \
+      "${installer[@]}"
+  elif [ "$state" -eq 0 ] && [ "$block" = "${expected_block:-$block}" ]; then
     ok "$f holds the pointer block"
   elif [ "$state" -eq 0 ]; then
     report LIMITED "$f holds a pointer block that differs from pointer.md" \
@@ -859,6 +901,59 @@ for f in CLAUDE.md AGENTS.md; do
       "${installer[@]}"
   fi
 done
+
+# The model set for Claude sessions in this repository. Claude Code reads the local
+# settings file after the shared one, so the local file is looked at first. install.sh
+# writes the same model and effort into the shared file, or into the local one with
+# --local-only. A session started with a model of its own, as every worker is, uses
+# neither.
+seat_model="claude-opus-5-6"
+seat_effort="high"
+# model_in: reads a settings file on standard input and prints the model it names, or
+# nothing if it names none. Fails if the file is not one JSON object, if it holds a
+# number that JSON cannot (jq reads those, Claude Code does not), or if its "model"
+# entry is not a name. install.sh goes by the same rules.
+model_in() {
+  json -s 'def name: type == "string" and length > 0 and (explode | all(.[]; . > 32 and . < 127));
+    if length != 1 or (.[0] | type) != "object" then error("not one object")
+    elif ([.[0] | .. | numbers | select(isinfinite or isnan)] | length) > 0 then error("not JSON")
+    else .[0] | if has("model") | not then "" elif (.model | name) then .model else error("not a name") end
+    end'
+}
+if [ -z "$absent" ]; then
+  if ! command -v jq > /dev/null 2>&1; then
+    note "skipped: which model is set for Claude sessions here (reading the files in .claude/ needs jq)"
+  else
+    set_in=""
+    set_to=""
+    unusable=""
+    for f in .claude/settings.local.json .claude/settings.json; do
+      [ -s "$target/$f" ] || continue
+      if ! set_to="$(model_in < "$target/$f")"; then
+        unusable="$unusable $f"
+        set_to=""
+        continue
+      fi
+      if [ -n "$set_to" ]; then set_in="$f"; break; fi
+    done
+    if [ -n "$unusable" ]; then
+      report LIMITED "no model can be read from:$unusable" \
+        "each has to hold one JSON object, and a \"model\" entry in it has to be a model name; the installer leaves such a file alone" \
+        "correct the file, or its \"model\" entry, by hand: see \"Your own seat\" in .orca/README.md"
+    fi
+    if [ -n "$set_in" ] && [ "$set_to" = "$seat_model" ]; then
+      ok "the model set for Claude sessions in this repository is $set_to ($set_in)"
+    elif [ -n "$set_in" ]; then
+      ok "the model set for Claude sessions in this repository is $set_to ($set_in)"
+      note "The guide recommends $seat_model at $seat_effort for the session that coordinates: see \"Your own seat\" in .orca/README.md."
+    elif [ -z "$unusable" ]; then
+      report LIMITED "no model is set for Claude sessions in this repository" \
+        "a session started here runs on this machine's default model, which may not be the one the guide recommends for the session that coordinates" \
+        "${installer[@]}" \
+        "or name a model yourself in .claude/settings.json: see \"Your own seat\" in .orca/README.md"
+    fi
+  fi
+fi
 
 if [ -z "$absent" ] && [ "$src" != "$target/.orca" ]; then
   stale=""
@@ -899,9 +994,23 @@ if [ -z "$absent" ] && [ "$git_layout" != none ]; then
           "AGENTS.md CLAUDE.md" | "AGENTS.md ./CLAUDE.md") from=CLAUDE.md ;;
         esac
       fi
-      is_committed "$from" && git -C "$target" show "$ref:./$from" 2> /dev/null | pointer_block > /dev/null ||
-        lacking="$lacking $f"
+      if is_committed "$from" && git -C "$target" show "$ref:./$from" 2> /dev/null | pointer_block > /dev/null; then
+        continue
+      fi
+      # A committed CLAUDE.md may get the block by importing a committed AGENTS.md that holds it.
+      if [ "$f" = CLAUDE.md ] && is_committed CLAUDE.md && is_committed AGENTS.md &&
+        git -C "$target" show "$ref:./CLAUDE.md" 2> /dev/null | imports_only &&
+        git -C "$target" show "$ref:./AGENTS.md" 2> /dev/null | pointer_block > /dev/null; then
+        continue
+      fi
+      lacking="$lacking $f"
     done
+    # The model for Claude sessions travels with the commit only in the shared settings file.
+    if [ "${set_in:-}" = .claude/settings.json ] &&
+      [ "$(git -C "$target" show "$ref:./.claude/settings.json" 2> /dev/null | model_in)" != "$set_to" ]; then
+      note "$ref does not hold .claude/settings.json with the model set here ($set_to). Until that file is committed,"
+      note "a new git worktree or another clone starts Claude sessions on its own default."
+    fi
     if [ -z "$lacking" ]; then
       ok "the guide is committed in $ref, so a new git worktree that starts there gets it too"
     else

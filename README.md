@@ -15,7 +15,7 @@ Instructions that tell agent sessions in Orca when to hand work to another model
 | `.orca/mcp-servers.json` | The MCP servers the guide uses, in the form Orca's settings accept. Nothing loads it by itself |
 | `.orca/openai-key.sh` | Stores the OpenAI API key for image models in the operating system's secret store, and makes images at OpenAI with it without printing it |
 | `.orca/pointer.md` | The short block that goes into `CLAUDE.md` and `AGENTS.md` |
-| `.orca/install.sh` | Copies the guide into a repository, new or existing |
+| `.orca/install.sh` | Copies the guide into a repository, new or existing, and sets a model for Claude sessions there |
 | `CLAUDE.md`, `AGENTS.md` | Copies of the pointer block. Orca does not read `.orca/` by itself; these are the files Claude and Codex load when a session starts |
 | `tests/`, `.github/workflows/guide-tests.yml` | Tests for the three scripts, and the GitHub workflow that runs them. They belong to this repository; the installer does not copy them |
 | `LICENSE` | The licence the guide is shared under, MIT No Attribution (MIT-0). Anyone may copy the guide without keeping a notice, so the installer does not copy the licence |
@@ -43,7 +43,13 @@ gh repo clone trewq34/orca-delegation-guide ~/git/orca-delegation-guide
 ~/git/orca-delegation-guide/.orca/install.sh /path/to/repository
 ```
 
-The installer copies the guide into `.orca/` and puts the pointer block into `CLAUDE.md` and `AGENTS.md`. It creates either file if it is missing, appends the block to a file that has none, and refreshes a block that is already there; the rest of the file is left alone. Nothing else comes across: this README, the licence, the tests and the workflow stay here. It never writes through a symbolic link: it names the link, leaves it alone and installs the rest, or installs nothing if `.orca` itself is a link. If one of the two files is a link to the other, the block goes into the real file only.
+The installer copies the guide into `.orca/` and puts the pointer block into `CLAUDE.md` and `AGENTS.md`. It creates either file if it is missing, appends the block to a file that has none, and refreshes a block that is already there; the rest of the file is left alone. If `CLAUDE.md` is an ordinary file of no more than 64 KiB that holds nothing but imports, one of them a line that reads `@AGENTS.md` or `@./AGENTS.md`, Claude gets the block through that import. Once `AGENTS.md`, an ordinary file too, holds the block, `CLAUDE.md` gets none, and a whole copy it already holds is taken out. In every other case, a heading or a sentence beside the import among them, `CLAUDE.md` is treated as above. Nothing else comes across: this README, the licence, the tests and the workflow stay here. It never writes through a symbolic link: it names the link, leaves it alone and installs the rest, or installs nothing if `.orca` itself is a link. If one of the two files is a link to the other, the block goes into the real file only.
+
+The installer also sets a model for Claude sessions in that repository: the one the guide recommends for the session that coordinates, `claude-opus-5-6` at `high`. It writes the two entries into the repository's `.claude/settings.json`. Commit that file with the guide: the model then reaches every clone of the repository, and nothing has to be set on each machine. `.orca/check.sh` says when a commit does not hold it. Your own Claude settings and your other repositories stay as they are.
+
+These are defaults for everyone who works in that repository. A person's own `.claude/settings.local.json` there wins over them, and a session started with a model of its own, as every worker is, does not use them; neither does one where an environment variable or a managed setting names the model.
+
+A model the file already names is left alone, and so is everything else in it: an effort already there is kept, and the entries are added without rewriting the rest. Adding to a file that is already there takes `jq`; without it the installer leaves the file alone and prints the two entries. `--no-model` skips the step. "Your own seat" in `.orca/README.md` says when such a session hands over to a stronger model.
 
 Add `--local-only` to keep the guide out of that repository's commits, for example in a shared or work repository:
 
@@ -51,7 +57,7 @@ Add `--local-only` to keep the guide out of that repository's commits, for examp
 ~/git/orca-delegation-guide/.orca/install.sh --local-only /path/to/repository
 ```
 
-This lists the guide in the repository's private `.git/info/exclude`. It cannot hide a change to a file that git already tracks, whether that is `CLAUDE.md`, `AGENTS.md` or a guide file, and a rule in a `.gitignore` can override it; the installer says so when either applies. It exits with code 1 if git still shows guide files. If it can tell beforehand that it cannot use the exclude file, for example because the directory is not in a git repository or `.git` is a symbolic link, it installs nothing and exits with code 1.
+This lists the guide in the repository's private `.git/info/exclude`. The model then goes into `.claude/settings.local.json`, your personal settings for that repository, which is kept out of commits in the same way; each machine that should have it runs the installer. It cannot hide a change to a file that git already tracks, whether that is `CLAUDE.md`, `AGENTS.md` or a guide file, and a rule in a `.gitignore` can override it; the installer says so when either applies. It exits with code 1 if git still shows guide files. If it can tell beforehand that it cannot use the exclude file, for example because the directory is not in a git repository or `.git` is a symbolic link, it installs nothing and exits with code 1.
 
 ## Update the guide
 

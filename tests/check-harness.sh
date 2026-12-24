@@ -309,7 +309,8 @@ wantnot "S3 no sign-in note when nothing is configured" "Sign-in is held by Orca
 wantnot "S3 nothing skipped" "models were not checked"
 want "S3 found count" "8 models are offered"
 want "S3 summary" "0 to fix before the guide works"
-want "S3 limited count" "3 that limit it"
+want "S3 no model is set in the guide's own folder" "LIMITED   no model is set for Claude sessions in this repository"
+want "S3 limited count" "4 that limit it"
 wantrc "S3 exit 0" 0
 
 # S4 target without the guide
@@ -785,6 +786,7 @@ setstub running "claude codex" "$all_claude" "$all_codex" "" fal
 echo "$REPO" > "$S/project_path"
 run "$BASE" "$W/wt" "$W/orca"
 want "S20 worktree of an added project" "ok        this folder is a git worktree of a project added to Orca ($REPO)"
+want "S20 a linked worktree has the committed model with the rest of the guide" "ok        the model set for Claude sessions in this repository is claude-opus-5-6 (.claude/settings.json)"
 want "S20 no limits" "0 that limit it"
 run "$BASE" "$W/repo" "$W/orca"
 want "S20 main checkout unaffected" "ok        this folder is added to Orca as a project"
@@ -1219,6 +1221,100 @@ echo "nothing here" > "$W/repo/CLAUDE.md"
 run "$BASE" "$W/repo" "$W/orca"
 want "S30 no block at all" "MISSING   CLAUDE.md does not hold the pointer block"
 git -C "$W/repo" checkout -q -- CLAUDE.md
+
+# S30b a CLAUDE.md that is nothing but imports, AGENTS.md among them, gets the block through the import
+cp "$W/repo/CLAUDE.md" "$W/claude.keep"
+cp "$W/repo/AGENTS.md" "$W/agents.keep"
+printf '@AGENTS.md\n@.claude/working-agreements.md\n' > "$W/repo/CLAUDE.md"
+run "$BASE" "$W/repo" "$W/orca"
+want "S30b import: counts as having the block" "ok        CLAUDE.md imports AGENTS.md, which holds the pointer block"
+wantnot "S30b import: not called missing" "CLAUDE.md does not hold the pointer block"
+wantnot "S30b import: not called a second copy" "holds the pointer block and also imports"
+want "S30b import: the committed check still sees the block in the commit" "ok        the guide is committed in HEAD"
+{ printf '@AGENTS.md\n\n'; cat "$TPL/.orca/pointer.md"; } > "$W/repo/CLAUDE.md"
+run "$BASE" "$W/repo" "$W/orca"
+want "S30b block in both files" "LIMITED   CLAUDE.md holds the pointer block and also imports AGENTS.md, which holds it too"
+want "S30b block in both files: why it matters" "why: Claude sessions may load the pointer block twice"
+# what the installer makes of that file is what the check accepts
+"$TPL/.orca/install.sh" "$W/repo" > /dev/null 2>&1
+run "$BASE" "$W/repo" "$W/orca"
+want "S30b after the installer: one copy, through the import" "ok        CLAUDE.md imports AGENTS.md, which holds the pointer block"
+# notimport "label" "content, as printf %b takes it"
+notimport() {
+  printf '%b' "$2" > "$W/repo/CLAUDE.md"
+  run "$BASE" "$W/repo" "$W/orca"
+  want "S30b $1: not taken for the import" "MISSING   CLAUDE.md does not hold the pointer block"
+}
+notimport "inside a code block" '```\n@AGENTS.md\n```\n'
+notimport "in a sentence" 'See @AGENTS.md for the rules.\n'
+notimport "a heading as well" '# Rules\n@AGENTS.md\n'
+notimport "inside an HTML comment" '<!--\n@AGENTS.md\n-->\n'
+notimport "inside front matter" '---\nkey: "start\n@AGENTS.md\nend"\n---\n'
+notimport "after a longer fence that a shorter one does not close" '````\n```\n@AGENTS.md\n'
+notimport "old Mac line ends" '@docs/x.md\r@AGENTS.md\r'
+printf '@AGENTS.md\n' > "$W/repo/CLAUDE.md"
+echo "mine" > "$W/repo/AGENTS.md"
+run "$BASE" "$W/repo" "$W/orca"
+want "S30b import of an AGENTS.md without the block" "MISSING   CLAUDE.md does not hold the pointer block"
+# a link is never taken for the import layout, as in the installer
+rm "$W/repo/AGENTS.md"
+cp "$W/agents.keep" "$W/agents-elsewhere.md"
+ln -s "$W/agents-elsewhere.md" "$W/repo/AGENTS.md"
+run "$BASE" "$W/repo" "$W/orca"
+want "S30b AGENTS.md is a link elsewhere: CLAUDE.md is not said to get the block through it" "MISSING   CLAUDE.md does not hold the pointer block"
+rm "$W/repo/AGENTS.md"
+cp "$W/agents.keep" "$W/repo/AGENTS.md"
+# committed that way, a new worktree gets it too; the commit is what counts, not the checkout
+printf '@AGENTS.md\n' > "$W/repo/CLAUDE.md"
+commit_repo
+cp "$W/claude.keep" "$W/repo/CLAUDE.md"
+run "$BASE" "$W/repo" "$W/orca"
+want "S30b import, committed: a new worktree gets it" "ok        the guide is committed in HEAD, so a new git worktree that starts there gets it too"
+printf '```\n@AGENTS.md\n```\n' > "$W/repo/CLAUDE.md"
+commit_repo
+cp "$W/claude.keep" "$W/repo/CLAUDE.md"
+run "$BASE" "$W/repo" "$W/orca"
+want "S30b import inside a code block, committed: not counted" "HEAD does not hold all of the guide"
+want "S30b ... while the checkout itself is fine" "ok        CLAUDE.md holds the pointer block"
+commit_repo
+
+# S30c the model set for Claude sessions here: the local settings file first, then the shared one
+SET="$W/repo/.claude/settings.json"
+LSET="$W/repo/.claude/settings.local.json"
+cp "$SET" "$W/settings.keep"
+run "$BASE" "$W/repo" "$W/orca"
+want "S30c the model the installer set" "ok        the model set for Claude sessions in this repository is claude-opus-5-6 (.claude/settings.json)"
+wantnot "S30c the model the installer set: nothing more to say" "The guide recommends"
+wantnot "S30c the model is in the commit too" "does not hold .claude/settings.json with the model set here"
+printf '{"model":"claude-sonnet-5-6"}\n' > "$SET"
+run "$BASE" "$W/repo" "$W/orca"
+want "S30c another model: reported as it is" "ok        the model set for Claude sessions in this repository is claude-sonnet-5-6 (.claude/settings.json)"
+want "S30c another model, not committed: the commit is said to lack it" "HEAD does not hold .claude/settings.json with the model set here (claude-sonnet-5-6)"
+want "S30c another model, not committed: the guide itself still counts as committed" "ok        the guide is committed in HEAD"
+want "S30c another model: the recommendation is named" "The guide recommends claude-opus-5-6 at high for the session that coordinates"
+printf '{"model":"claude-haiku-5-5"}\n' > "$LSET"
+run "$BASE" "$W/repo" "$W/orca"
+want "S30c a person's local file wins over the shared one" "ok        the model set for Claude sessions in this repository is claude-haiku-5-5 (.claude/settings.local.json)"
+printf '{"env":{}}\n' > "$LSET"
+run "$BASE" "$W/repo" "$W/orca"
+want "S30c a local file that names no model leaves it to the shared one" "ok        the model set for Claude sessions in this repository is claude-sonnet-5-6 (.claude/settings.json)"
+rm "$LSET"
+for unusable in 'not json' '{"model":7}' '{"model":""}' '["claude-opus-5-6"]' '{"model":"claude-opus-5-6"}\n{}' '{"model":"\\r"}' '{"model":"claude-opus-5-6","env":Infinity}'; do
+  printf '%b\n' "$unusable" > "$SET"
+  run "$BASE" "$W/repo" "$W/orca"
+  want "S30c a file no model can be read from ($unusable)" "LIMITED   no model can be read from: .claude/settings.json"
+  wantnot "S30c a file no model can be read from ($unusable): the installer is not offered, since it would leave the file alone" "LIMITED   no model is set"
+done
+printf '{"env":{}}\n' > "$SET"
+run "$BASE" "$W/repo" "$W/orca"
+want "S30c a file that names no model" "LIMITED   no model is set for Claude sessions in this repository"
+rm "$SET"
+run "$BASE" "$W/repo" "$W/orca"
+want "S30c no settings file" "LIMITED   no model is set for Claude sessions in this repository"
+want "S30c no settings file: the installer is the fix" "fix: $TPL/.orca/install.sh $W/repo"
+want "S30c no settings file: or by hand" "or name a model yourself in .claude/settings.json"
+wantrc "S30c no settings file: still exit 0" 0
+cp "$W/settings.keep" "$SET"
 
 # S31 a new worktree gets what is in the commit it starts from
 run "$BASE" "$W/repo" "$W/orca"

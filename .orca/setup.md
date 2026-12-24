@@ -134,7 +134,7 @@ gh repo clone trewq34/orca-delegation-guide ~/git/orca-delegation-guide
 ~/git/orca-delegation-guide/.orca/install.sh /path/to/repository
 ```
 
-Add `--local-only` to keep the guide out of that repository's commits. The `README.md` at the top of the guide's repository says what that does and where it falls short.
+The installer also sets a model for Claude sessions in that repository, in its `.claude/settings.json`, which is committed with the guide; `--no-model` leaves that file alone. Add `--local-only` to keep the guide out of that repository's commits. The `README.md` at the top of the guide's repository says what that does and where it falls short.
 
 ### 7. Check, then test
 

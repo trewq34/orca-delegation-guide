@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copies the Orca delegation guide into a repository.
 #
-#   .orca/install.sh [--local-only] <target-directory>
+#   .orca/install.sh [--local-only] [--no-model] <target-directory>
 #
 # - Copies the guide files into <target>/.orca/, replacing older copies.
 # - Makes the guide's scripts executable, also where an older copy was not.
@@ -9,7 +9,18 @@
 # - Puts the pointer block into <target>/CLAUDE.md and <target>/AGENTS.md:
 #   creates the file, appends the block, or refreshes a block already there.
 #   Anything else in those files is left as it is. If one of the two is a link
-#   to the other, the block goes into the real file only.
+#   to the other, the block goes into the real file only. If CLAUDE.md is an
+#   ordinary file that holds nothing but imports, one of them a line that reads
+#   @AGENTS.md or @./AGENTS.md, Claude gets the block through that import: once
+#   AGENTS.md holds the block, CLAUDE.md gets none, and a whole block it
+#   already holds is taken out.
+# - Sets a model for Claude sessions in the target: the one the guide
+#   recommends for the session that coordinates. It goes into the target's
+#   .claude/settings.json, which is committed with the guide and so reaches
+#   every clone. With --local-only it goes into .claude/settings.local.json,
+#   the personal file, which is kept out of commits like the rest. A model the
+#   file already names is left alone, as is everything else in it, and
+#   --no-model leaves the file alone altogether.
 # - With --local-only, also lists the guide in the repository's private
 #   exclude file (.git/info/exclude) so it stays out of commits. If that file
 #   cannot be used, nothing is installed.
@@ -21,15 +32,22 @@ set -euo pipefail
 unset CDPATH # with it set, cd can go to another directory and print its path
 
 usage() {
-  echo "usage: $0 [--local-only] <target-directory>" >&2
+  echo "usage: $0 [--local-only] [--no-model] <target-directory>" >&2
   exit 2
 }
 
+# The model and effort that "Your own seat" in README.md recommends for the session
+# that coordinates. check.sh and that section name the same two.
+seat_model="claude-opus-5-6"
+seat_effort="high"
+
 local_only=0
+set_model=1
 target=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --local-only) local_only=1 ;;
+    --no-model) set_model=0 ;;
     -h | --help) usage ;;
     -*) echo "unknown option: $1" >&2; usage ;;
     *) [ -z "$target" ] || usage; target="$1" ;;
@@ -97,6 +115,91 @@ is_link_to() {
   [ "${to##*/}" = "$2" ] && [ "$(cd -P "${to%/*}/" 2>/dev/null && pwd -P)" = "$target" ]
 }
 
+# imports_only [with-block]: reads a CLAUDE.md on standard input and succeeds if it
+# holds nothing but imports, one of them AGENTS.md. Every line has to be empty or an
+# import and nothing else (@ and a path, from the first column), and one of them has
+# to read @AGENTS.md or @./AGENTS.md. Claude then loads AGENTS.md with the file. Any
+# other line fails the test, because telling whether Claude follows an import next
+# to headings, code, comments or front matter would take a Markdown parser: such a
+# file gets a block of its own. So does a file of more than 64 KiB, far below the
+# size at which Claude Code stops loading one. With the argument, one whole pointer
+# block may be in the file as well, and its lines are not looked at: that is the
+# question before the block is taken out, and the file without the block is then
+# put to the test with no argument. check.sh uses the same rule.
+imports_only() {
+  LC_ALL=C tr '\000' '\001' | LC_ALL=C awk -v block="${1:-}" '
+    { bytes += length($0) + 1; if (bytes > 65536) bad = 1 }
+    { sub(/[ \t]*\r?$/, "") }
+    $0 == "<!-- orca-delegation:start -->" { if (block == "" || starts || ends) bad = 1; starts++; inside = 1; next }
+    $0 == "<!-- orca-delegation:end -->" { if (!inside) bad = 1; ends++; inside = 0; next }
+    inside { next }
+    $0 == "" { next }
+    index($0, "\r") || index($0, "\001") { bad = 1; next }
+    $0 == "@AGENTS.md" || $0 == "@./AGENTS.md" { found = 1; next }
+    /^@[^ \t`<>]+$/ { next }
+    { bad = 1 }
+    END { exit (found && !bad && !inside) ? 0 : 1 }
+  '
+}
+
+# A marker line is the marker, then optional spaces or tabs, then an optional
+# carriage return, and nothing else. check.sh uses the same rule.
+marker_line='^<!-- orca-delegation:(start|end) -->[[:blank:]]*'$'\r''?$'
+
+# markers_in <file>: its marker lines in the order they come, for example: start 3 end 17
+# It fails if the file cannot be read, so that an unreadable file is not taken for one
+# without a block.
+markers_in() {
+  local lines status=0
+  lines="$(LC_ALL=C grep -naE "$marker_line" "$1")" || status=$?
+  if [ "$status" -gt 1 ]; then
+    echo "cannot read $1" >&2
+    return 1
+  fi
+  printf '%s\n' "$lines" | LC_ALL=C sed -E 's/^([0-9]+):<!-- orca-delegation:([a-z]+).*/\2 \1/' | tr '\n' ' '
+}
+
+# one_block <marker lines>: succeeds for one start marker followed by one end marker.
+one_block() {
+  [ $# -eq 4 ] && [ "$1 $3" = "start end" ]
+}
+
+# can_hold_block <file>: succeeds for a file that is not there yet, has no marker
+# line, or has one whole block. Those are the files this run writes a block into.
+can_hold_block() {
+  local found
+  [ -e "$1" ] || return 0
+  found="$(markers_in "$1")" || return 1
+  [ -z "${found// /}" ] || one_block $found
+}
+
+# holds_block <file>: succeeds if the file is an ordinary file with one whole block.
+holds_block() {
+  local found
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  found="$(markers_in "$1")" || return 1
+  one_block $found
+}
+
+# The block comes from the guide's own pointer.md. A damaged one would be written
+# into both files, so it is looked at before anything is: one start marker, then
+# .orca/README.md named, then one end marker, and a newline at the end of the file.
+# check.sh asks the same of a block.
+whole_pointer() {
+  [ -z "$(tail -c 1 "$1")" ] && LC_ALL=C awk '
+    { sub(/[ \t]*\r?$/, "") }
+    $0 == "<!-- orca-delegation:start -->" { starts++; if (ends) wrong = 1; inside = 1 }
+    inside && index($0, ".orca/README.md") { named = 1 }
+    $0 == "<!-- orca-delegation:end -->" { ends++; if (!inside) wrong = 1; inside = 0 }
+    END { exit (starts == 1 && ends == 1 && !wrong && named) ? 0 : 1 }
+  ' "$1"
+}
+if ! whole_pointer "$src/pointer.md"; then
+  echo "the guide's own pointer.md does not hold one whole block that names .orca/README.md: $src/pointer.md" >&2
+  echo "nothing was installed" >&2
+  exit 1
+fi
+
 not_a_link "$dest" "$dest" && [ -e "$dest" ] && [ ! -d "$dest" ] && refuse "$dest is not a directory" "Move it away"
 if [ "$rc" -ne 0 ]; then
   echo "nothing was installed" >&2
@@ -119,6 +222,53 @@ for f in CLAUDE.md AGENTS.md; do
     pointer_files="$pointer_files $f"
   fi
 done
+
+# A CLAUDE.md that is nothing but imports, AGENTS.md among them, gets the block
+# through that import, and a block of its own would be loaded twice. Both have to be
+# ordinary files that this run may write. Whether CLAUDE.md really goes without a
+# block is settled further down, once AGENTS.md has been written and holds one.
+imported_file=""
+if [ "$pointer_files" = " CLAUDE.md AGENTS.md" ] && [ -f "$target/CLAUDE.md" ] &&
+  imports_only with-block < "$target/CLAUDE.md" && can_hold_block "$target/AGENTS.md"; then
+  imported_file=CLAUDE.md
+fi
+
+# The file that gets the model for Claude sessions in the target. The shared settings
+# file is committed with the guide, so the model reaches every clone. With --local-only
+# nothing of the guide is committed, and the model goes into the personal file.
+model_file=".claude/settings.json"
+if [ "$local_only" -eq 1 ]; then model_file=".claude/settings.local.json"; fi
+if [ "$set_model" -eq 1 ]; then
+  if not_a_link "$target/.claude" ".claude"; then
+    if [ -e "$target/.claude" ] && [ ! -d "$target/.claude" ]; then
+      refuse ".claude is not a directory" "Move it away"
+      set_model=0
+    elif [ -d "$target/.claude" ] && { [ ! -w "$target/.claude" ] || [ ! -x "$target/.claude" ]; }; then
+      refuse ".claude is a directory you cannot write to" "Change its permissions"
+      set_model=0
+    elif ! may_write "$target/$model_file" "$model_file"; then
+      set_model=0
+    fi
+  else
+    set_model=0
+  fi
+fi
+
+# What git makes of the model file, for the notes further down.
+model_tracked=0
+model_ignored=0
+if [ "$set_model" -eq 1 ] && command -v git > /dev/null 2>&1 && git -C "$target" rev-parse --git-dir > /dev/null 2>&1; then
+  if git -C "$target" ls-files --error-unmatch -- "$model_file" > /dev/null 2>&1; then
+    model_tracked=1
+  elif git -C "$target" check-ignore -q -- "$model_file" 2> /dev/null; then
+    model_ignored=1
+  fi
+fi
+
+if [ "$local_only" -eq 1 ] && [ "$model_tracked" -eq 1 ]; then
+  set_model=0
+  echo "note: git tracks $model_file here, so a model set in it would show up as a change; none was set."
+fi
 
 exclude="" # stays empty when it cannot be used
 if [ "$local_only" -eq 1 ]; then
@@ -194,6 +344,13 @@ put_in_place() {
   tmp=""
 }
 
+# drop_new: gives up a file that new_file started; what was there stays as it is.
+drop_new() {
+  rm -rf "$tmp"
+  tmp=""
+  writing=""
+}
+
 mkdir -p "$dest"
 for f in $copy_files; do
   new_file "$dest/$f"
@@ -207,12 +364,18 @@ else
   echo "copied the rest of the guide to $dest"
 fi
 
-# A marker line is the marker, then optional spaces or tabs, then an optional
-# carriage return, and nothing else. check.sh uses the same rule.
-marker_line='^<!-- orca-delegation:(start|end) -->[[:blank:]]*'$'\r''?$'
-
-for f in $pointer_files; do
+# With an importing CLAUDE.md, AGENTS.md is written first, so that the block is in
+# place there before CLAUDE.md goes without one.
+order="$pointer_files"
+if [ -n "$imported_file" ]; then order=" AGENTS.md CLAUDE.md"; fi
+taken_out=""
+for f in $order; do
   file="$target/$f"
+  if [ "$f" = "$imported_file" ]; then
+    # AGENTS.md has just been written. Unless it now holds a whole block, and CLAUDE.md
+    # is still nothing but imports, CLAUDE.md is treated like any other file.
+    if ! holds_block "$target/AGENTS.md" || ! imports_only with-block < "$file"; then imported_file=""; fi
+  fi
   if [ ! -e "$file" ]; then
     new_file "$file"
     cat "$src/pointer.md" > "$tmp/new"
@@ -221,16 +384,42 @@ for f in $pointer_files; do
     continue
   fi
 
-  # The marker lines in the order they come, for example: start 3 end 17
-  markers="$({ LC_ALL=C grep -naE "$marker_line" "$file" || true; } |
-    LC_ALL=C sed -E 's/^([0-9]+):<!-- orca-delegation:([a-z]+).*/\2 \1/' | tr '\n' ' ')"
+  markers="$(markers_in "$file")"
   set -- $markers
-  if [ $# -eq 0 ]; then
+  if [ "$f" = "$imported_file" ] && [ $# -eq 0 ]; then
+    echo "$f imports AGENTS.md, which holds the block, so it needs none of its own"
+  elif [ "$f" = "$imported_file" ] && one_block "$@"; then
+    first="$2"
+    last="$4"
+    # The installer puts an empty line before a block it appends. An empty line there
+    # goes too, unless an import follows the block directly and would then join the
+    # line before it.
+    if [ "$first" -gt 1 ] && [ -z "$(LC_ALL=C sed -n "$((first - 1))p" "$file" | tr -d '\r')" ]; then
+      if [ "$last" -ge "$(LC_ALL=C awk 'END { print NR }' "$file")" ] || [ -z "$(LC_ALL=C sed -n "$((last + 1))p" "$file" | tr -d '\r')" ]; then
+        first=$((first - 1))
+      fi
+    fi
+    new_file "$file"
+    {
+      if [ "$first" -gt 1 ]; then head -n "$((first - 1))" "$file"; fi
+      tail -n "+$((last + 1))" "$file"
+    } > "$tmp/new"
+    # What is about to replace the file has to be nothing but imports itself.
+    if imports_only < "$tmp/new"; then
+      put_in_place "$file"
+      taken_out="$f"
+      echo "took the block out of $f: it imports AGENTS.md, which holds the block"
+    else
+      drop_new
+      rc=1
+      echo "warning: $f changed while the installer ran; left unchanged. Run the installer again." >&2
+    fi
+  elif [ $# -eq 0 ]; then
     new_file "$file"
     { cat "$file"; echo; cat "$src/pointer.md"; } > "$tmp/new"
     put_in_place "$file"
     echo "added the block to the end of $f"
-  elif [ $# -eq 4 ] && [ "$1 $3" = "start end" ]; then
+  elif one_block "$@"; then
     # head and tail pass on every byte as it is, including a missing last newline.
     new_file "$file"
     {
@@ -246,6 +435,128 @@ for f in $pointer_files; do
     echo "         Delete every line that belongs to the block, markers included, then run the installer again." >&2
   fi
 done
+
+# ------------------------------------------------- the model for Claude sessions
+
+# Claude Code reads a repository's .claude/settings.json after a person's own settings,
+# and its .claude/settings.local.json after that. A model named in either is the one
+# Claude sessions in the target use, unless they are started with a model of their own
+# or the person's local file says otherwise. A model the file already names is
+# somebody's choice and stays, and so does everything else in it: the two entries are
+# put in after the opening brace, nothing else is rewritten (a last line gets its
+# newline if it lacked one), and the result is read back. Reading the file takes jq;
+# without it a file that is already there is left alone and the two entries are
+# printed.
+model_written=0
+how_to_set() {
+  echo "      To set the model yourself, give that file these two entries: \"model\": \"$seat_model\", \"effortLevel\": \"$seat_effort\""
+}
+# settings_state <file>: what the file holds. empty: nothing, or an object with no
+# entries. has: a model name. odd: a "model" entry that is not a name. effort: no model,
+# but an effort. none: neither. bad: anything but one JSON object, or one with a number
+# in it that JSON cannot hold, which jq reads and Claude Code does not.
+settings_state() {
+  local state
+  state="$(jq -rs '
+    def name: type == "string" and length > 0 and (explode | all(.[]; . > 32 and . < 127));
+    if length == 0 then "empty"
+    elif length != 1 or (.[0] | type) != "object" then "bad"
+    elif ([.[0] | .. | numbers | select(isinfinite or isnan)] | length) > 0 then "bad"
+    else .[0]
+      | if has("model") then (if (.model | name) then "has" else "odd" end)
+        elif length == 0 then "empty"
+        elif has("effortLevel") then "effort"
+        else "none" end
+    end' "$1" 2> /dev/null | tr -d '\r')" || state=bad
+  echo "${state:-bad}"
+}
+if [ "$set_model" -eq 1 ]; then
+  file="$target/$model_file"
+  mkdir -p "$target/.claude"
+  # new_file copies the file as it is now. The decision is made on a copy of that,
+  # and the file is replaced only if it still equals the copy.
+  new_file "$file"
+  if [ -e "$tmp/new" ]; then cp "$tmp/new" "$tmp/old"; fi
+  if [ ! -s "$tmp/old" ]; then
+    state=empty
+  elif command -v jq > /dev/null 2>&1; then
+    state="$(settings_state "$tmp/old")"
+  else
+    state=nojq
+  fi
+  case "$state" in
+    has)
+      echo "$model_file already names a model for Claude sessions in this repository ($(jq -r '.model' "$tmp/old" | tr -d '\r')); left as it is"
+      drop_new
+      ;;
+    odd)
+      drop_new
+      echo "note: the \"model\" entry in $model_file is not a model name, so the file was left as it is."
+      how_to_set
+      ;;
+    nojq)
+      drop_new
+      echo "note: $model_file is already there and jq is not installed, so it was left as it is."
+      how_to_set
+      ;;
+    bad)
+      drop_new
+      echo "note: $model_file does not hold one JSON object, so it was left as it is."
+      how_to_set
+      ;;
+    empty | none | effort)
+      kept=""
+      done_well=1
+      # The new content goes into the copy that new_file made, which has the old
+      # file's permissions. A file with nothing in it is written afresh.
+      if [ "$state" = empty ]; then
+        printf '{\n  "model": "%s",\n  "effortLevel": "%s"\n}\n' "$seat_model" "$seat_effort" > "$tmp/new"
+      else
+        entries=$'\n''  "model": "'"$seat_model"'",'
+        if [ "$state" = none ]; then entries="$entries"$'\n''  "effortLevel": "'"$seat_effort"'",'; fi
+        # The entries reach awk through the environment, which hands them over as they are.
+        ENTRIES="$entries" LC_ALL=C awk '
+          !placed { at = index($0, "{"); if (at) { $0 = substr($0, 1, at) ENVIRON["ENTRIES"] substr($0, at + 1); placed = 1 } }
+          { print }' "$tmp/old" > "$tmp/new"
+        # Read back: one object, with the model, and everything else as it was.
+        if [ "$(jq -rs --arg model "$seat_model" --slurpfile was "$tmp/old" '
+          length == 1 and (.[0] | type) == "object" and .[0].model == $model
+          and (.[0] | del(.model, .effortLevel)) == ($was[0] | del(.model, .effortLevel))
+          and (if ($was[0] | has("effortLevel")) then .[0].effortLevel == $was[0].effortLevel else true end)' \
+          "$tmp/new" 2> /dev/null | tr -d '\r')" != true ]; then
+          done_well=0
+        fi
+        if [ "$state" = effort ]; then kept="$(jq -r '.effortLevel | tostring' "$tmp/old" | tr -d '\r')"; fi
+      fi
+      if [ -e "$tmp/old" ]; then cmp -s "$tmp/old" "$file" || done_well=2; elif [ -e "$file" ]; then done_well=2; fi
+      if [ "$done_well" -eq 1 ]; then
+        rm -f "$tmp/old"
+        put_in_place "$file"
+        model_written=1
+        if [ "$state" = empty ]; then
+          echo "set the model for Claude sessions in this repository to $seat_model at $seat_effort, in $model_file"
+        elif [ "$state" = none ]; then
+          echo "added the model for Claude sessions in this repository, $seat_model at $seat_effort, to $model_file"
+        else
+          echo "added the model for Claude sessions in this repository, $seat_model, to $model_file; the effort already set there ($kept) was kept"
+        fi
+      else
+        drop_new
+        if [ "$done_well" -eq 2 ]; then
+          echo "note: $model_file changed while the installer ran, so it was left as it is. Run the installer again."
+        else
+          echo "note: the two entries could not be added to $model_file safely, so it was left as it is."
+          how_to_set
+        fi
+      fi
+      ;;
+  esac
+  if [ "$model_written" -eq 1 ] && [ "$model_tracked" -eq 1 ]; then
+    echo "note: $model_file is tracked by git, so the model set in it shows up as a change"
+  elif [ "$model_written" -eq 1 ] && [ "$model_ignored" -eq 1 ] && [ "$local_only" -eq 0 ]; then
+    echo "note: git ignores $model_file here, so the model set in it will not reach other clones"
+  fi
+fi
 
 # ---------------------------------------------------------------- --local-only
 
@@ -281,9 +592,18 @@ if [ -n "$exclude" ]; then
   mkdir -p "$info"
   # The path goes into a pattern, so characters with a meaning there are escaped.
   prefix="$(printf '%s' "$prefix" | LC_ALL=C sed 's/[][*?\\]/\\&/g')"
+fi
 
+if [ "$local_only" -eq 1 ]; then
   keep_out "/${prefix}.orca/" .orca
   for f in $pointer_files; do
+    if [ "$f" = "$imported_file" ]; then
+      # A CLAUDE.md that gets the block through its import needs no exclude entry.
+      if [ "$f" = "$taken_out" ] && git -C "$target" ls-files --error-unmatch -- "$f" > /dev/null 2>&1; then
+        echo "note: the block was taken out of $f, which git tracks; git shows any difference from what it has staged"
+      fi
+      continue
+    fi
     if git -C "$target" ls-files --error-unmatch -- "$f" > /dev/null 2>&1; then
       echo "note: $f is tracked by git, so the block in it will show up as a change"
     elif cmp -s "$src/pointer.md" "$target/$f"; then
@@ -294,6 +614,10 @@ if [ -n "$exclude" ]; then
   done
   if [ -n "$linked_file" ]; then
     echo "note: $linked_file is a link that was already here, so it was not excluded"
+  fi
+  # The local settings file is a personal one whoever made it, so it is kept out as well.
+  if [ "$set_model" -eq 1 ] && [ "$model_tracked" -eq 0 ] && [ -e "$target/$model_file" ]; then
+    keep_out "/${prefix}${model_file}" "$model_file"
   fi
   echo "note: files kept out of commits do not appear in new git worktrees,"
   echo "      so a worker started in a new worktree will not see the guide"
