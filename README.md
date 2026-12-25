@@ -6,7 +6,7 @@ Instructions that tell agent sessions in Orca when to hand work to another model
 
 | Path | What it is |
 |---|---|
-| `.orca/README.md` | The rules, when to delegate, and the steps. Agents read it at the start of every session, except workers, who follow their brief |
+| `.orca/README.md` | The rules, when to delegate, and the steps. Agents read it at the start of every session, except workers, who follow their brief for the task it gives them |
 | `.orca/routing.md` | Use case to model and effort, with fallbacks |
 | `.orca/workers.md` | How to start, brief, check and retry Orca workers |
 | `.orca/mcp-and-media.md` | MCP servers, media generation routes and costs, local tools |

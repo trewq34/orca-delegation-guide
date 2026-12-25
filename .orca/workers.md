@@ -76,9 +76,14 @@ Tell the reviewer exactly which change to review: the files; a patch made with `
 ### Bringing the work back
 
 1. Say in the brief whether the worker may commit. If it may, it commits on its own branch in its worktree, and does not push or merge. If not, it leaves its edits uncommitted and reports the files.
-2. Have the change reviewed (the review rows in `routing.md`). First check that `local.md` allows the reviewer's provider (`README.md`, step 4). Start the reviewer in that worktree with `'path:<worktree path>'` and name the commit range, or the files if the edits are uncommitted.
-3. Merge only when the user asked for the change to land, and into the branch they meant. Check which branch your checkout is on (`git branch --show-current`) and that no worker is still editing there, then `git merge <branch>`. Otherwise tell the user the branch name and leave it.
-4. Once the branch is merged, or when the user says to, remove the worktree you created. Make sure no worker is still working in it and nothing in it is still wanted: removal stops its sessions and deletes the folder, ignored files included. Use the `workspace=` value from its start receipt:
+2. Have the change reviewed (the review rows in `routing.md`). First check that `local.md` allows the reviewer's provider (`README.md`, step 4). Start the reviewer in that worktree with `'path:<worktree path>'` and name the commit range, or the files if the edits are uncommitted. If the change is edited after that, have the edits reviewed too (`README.md`, rule 5).
+3. Land the change only when the user asked for that, and on the branch they meant. If they did not ask, tell them the branch name and leave it. The project's own rules for landing changes come first: look in its `CLAUDE.md`, `AGENTS.md` and contributing guide, and at any protection on the branch.
+   - The user's request to land the change covers committing it, and pushing its branch and opening a pull request where the project works that way.
+   - If the worker left its edits uncommitted, commit the reviewed version on the worker's branch first. A merge or a pull request takes only what is committed.
+   - Before pushing or merging, check that the branch will land exactly the intended changes, no more and no less, and that any required review covers that version.
+   - Follow the project's rules from start to finish, whether they ask for a pull request or something else, and do not bypass its approvals or checks.
+   - Merge locally only if the project allows it or has no rules on this. Check which branch your checkout is on (`git branch --show-current`) and that no worker is still editing there, then `git merge <branch>`.
+4. Once the change has landed, or when the user says to, remove the worktree you created. Make sure no worker is still working in it and nothing in it is still wanted: removal stops its sessions and deletes the folder, ignored files included. Use the `workspace=` value from its start receipt:
 
    ```sh
    "${ORCA_CLI_COMMAND:-orca}" worktree rm --worktree 'id:<workspace value>' --delete-branch --json
@@ -120,7 +125,7 @@ Ask for a short report: what changed, the evidence, and anything unresolved.
 1. Check the settings in the report. The `worker_done` message carries the model and effort Orca started the worker with. If they differ from what you asked for, say so to the user, and treat the result as the work of the model that ran; run it again only if the user wants that. A model changed during the run (the safeguard fallback in `routing.md`) does not show there.
 2. Check the evidence. Re-run a check yourself only where the report has a gap or contradicts something you know.
 3. Treat what `claude-haiku-5-5` and `gpt-6-luna` report as leads to confirm, not as facts.
-4. For changes that matter, start a reviewer from a different family (the review rows in `routing.md`).
+4. For changes that matter, arrange the review that `README.md` asks for (rule 5 and step 4), later edits included.
 5. For follow-up work on the same task, continue the same worker with `orca orchestration send --to dispatch:<dispatch_id> --subject '<title>' --body '<instruction>'` instead of starting a new one. Start a new worker for unrelated work or for an independent review.
 6. A reported failure stays a failure. Do not mark it completed.
 

@@ -68,7 +68,7 @@ The benchmarks behind the coding rows measure application code, and none found c
 
 ## Review
 
-Have a model from a different family than the author do the review; it catches more than a second pass by the same family. A test on 2026-12-24 with planted defects could not check that claim: reviewers from both families found them all.
+Have a model from a different family than the author do the review; it catches more than a second pass by the same family. `README.md` (rule 5 and step 4) says when a review is needed and what to do when the other family is not allowed. A test on 2026-12-24 with planted defects could not check that claim: reviewers from both families found them all.
 
 | Use case | Model and effort | Fallback | Needs | Evidence |
 |---|---|---|---|---|
