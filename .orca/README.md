@@ -1,6 +1,6 @@
 # Orca delegation guide
 
-This folder tells an agent session running in Orca when to hand work to another model, which model and effort to use, and how to start the worker. Read this file before you delegate anything. Open the other files when you reach the step that needs them.
+This folder tells an agent session running in Orca when to hand work to another model, which model and effort to use, and how to start the worker. It also says which changes need an independent review. Read this file at the start of every session, before you begin the first task, even if you do not expect to delegate: whether to delegate is one of the things it decides. If you are a worker, your brief is enough. Open the other files when you reach the step that needs them.
 
 | File | Read it when |
 |---|---|
@@ -22,6 +22,7 @@ These come from the user and apply to every session, whichever agent you are.
 2. **Give every worker an explicit agent, model and effort**, taken from `routing.md`. Those tables are the user's standing choice of model, so they satisfy the orchestration guide's condition that `--model` is added only when the user named one. Never rely on a launcher default: each one is wrong for worker use (see "Defaults to avoid" in `routing.md`).
 3. **What the user says in the conversation wins.** If they name an agent, model or effort for a task, use it, and start a worker for it even when the task is small. If their choice goes against a limit in `routing.md` (an effort below a family's floor, for example), use it and say so in one line. If they explicitly invoke a skill or tool that works through subagents (a review command, a workflow), that request stands for that task; tell them it will use subagents and carry on unless they redirect it.
 4. **Ask before spending money or sharing private material.** Paid media generation and extra providers are covered in `mcp-and-media.md` and "Data boundaries" in `workers.md`.
+5. **Changes that matter get an independent review, whoever made them.** Before a change is merged, deployed or sent to someone, have a model from a different family than its author review it, as step 4 under "Steps" describes. Work you did in your own session counts too, even if no other worker was involved.
 
 ## Do it yourself or start a worker
 
@@ -41,14 +42,14 @@ Start a worker when one of these holds:
 - you need a check that is not anchored on your own reasoning: a review of changes you made, or a verification of a result
 - the user asks for workers, or names an agent or model
 
-Do not start a worker for a task that takes fewer steps than writing its brief. A worker starts with none of your context and costs a start-up, a brief and a report.
+Do not start a worker for a task that takes fewer steps than writing its brief. A worker starts with none of your context and costs a start-up, a brief and a report. Rules 3 and 5 are the exceptions: a worker the user asked for, and the review of a change that matters, are started however small the task is.
 
 ## Steps
 
 1. Name the task type and find its row in `routing.md`. If two rows fit, pick the more specific one; if neither is more specific, the one that matches the riskiest part of the work.
 2. Check the row's "Needs" column. If a tool or MCP server is missing, see `mcp-and-media.md`; tell the user what is missing instead of quietly using a weaker route.
 3. Write a self-contained brief and start the worker as `workers.md` describes: at most about four at once, then end your turn. Orca wakes you when a worker reports.
-4. When a worker reports, check its evidence before you rely on it. For changes that matter (anything that will be merged, deployed or sent to someone), have a model from a different family review them (the review rows in `routing.md`). The reviewer's provider then sees the changes: if `local.md` does not allow that, use a second model from the permitted family and tell the user the review was not independent.
+4. When a worker reports, check its evidence before you rely on it. For changes that matter (anything that will be merged, deployed or sent to someone), whether a worker made them or you did, have a model from a different family review them (the review rows in `routing.md`). The reviewer's provider then sees the changes: if `local.md` does not allow that, use a second model from the permitted family and tell the user the review was not independent.
 5. If a worker failed, follow "Retries" in `routing.md` for the model and effort, and "Retries" in `workers.md` for the commands.
 6. Report to the user per task: the outcome, the evidence, and anything still open.
 
@@ -69,7 +70,7 @@ Opus is the seat for ordinary work. If you are a Claude session that coordinates
    done
    ```
 
-2. Write the hand-over to a file outside the repository, as you would a worker's brief, and keep its path in `brief_path`. Begin it with: "You are taking over as the session that coordinates this work. Before anything else, reply with one line that starts `Taking over` and names the model you run on." Then give the user's request in their own words; the workspace and branch; what has been decided, and what the user has and has not approved; what is done and where it is; workers still running, with their dispatch IDs; what is open, and what comes next. Leave keys and passwords out.
+2. Write the hand-over to a file outside the repository, as you would a worker's brief, and keep its path in `brief_path`. Begin it with: "You are taking over as the session that coordinates this work. Before anything else, reply with one line that starts `Taking over` and names the model you run on. Then read `.orca/README.md`, and `.orca/local.md` if it exists, before you start work: you coordinate now, so the guide's rules, its reviews included, are yours to follow. Any Task or Dispatch IDs below belong to other workers." Then give the user's request in their own words; the workspace and branch; what has been decided, and what the user has and has not approved; what is done and where it is; workers still running, with their dispatch IDs; what is open, and what comes next. Leave keys and passwords out.
 
 3. Start the lead. Use `medium`, or `high` when the plan itself is the hard part.
 
