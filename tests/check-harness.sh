@@ -333,6 +333,7 @@ git -C "$W/repo" init -q
 [ -x "$W/repo/.orca/openai-key.sh" ] && { pass=$((pass + 1)); echo "PASS S5 installer copies openai-key.sh, executable"; } || { fail=$((fail + 1)); echo "FAIL S5 installer copies openai-key.sh, executable"; }
 echo "local edit" >> "$W/repo/.orca/routing.md"
 run "$BASE" "$W/repo" "$W/orca"
+want "S5 the CLAUDE.md the installer creates is fine" "ok        CLAUDE.md imports AGENTS.md, which holds the pointer block"
 want "S5 stale" "this copy differs from the one the check was run from (differs: routing.md)"
 want "S5 no commit yet" "UNKNOWN   could not find out whether the guide is committed"
 want "S5 says what was looked at" "neither HEAD nor origin/HEAD can be read"
@@ -1223,7 +1224,7 @@ want "S30 no block at all" "MISSING   CLAUDE.md does not hold the pointer block"
 git -C "$W/repo" checkout -q -- CLAUDE.md
 
 # S30b a CLAUDE.md that is nothing but imports, AGENTS.md among them, gets the block through the import
-cp "$W/repo/CLAUDE.md" "$W/claude.keep"
+cp "$TPL/.orca/pointer.md" "$W/claude.keep" # a CLAUDE.md with a block of its own
 cp "$W/repo/AGENTS.md" "$W/agents.keep"
 printf '@AGENTS.md\n@.claude/working-agreements.md\n' > "$W/repo/CLAUDE.md"
 run "$BASE" "$W/repo" "$W/orca"

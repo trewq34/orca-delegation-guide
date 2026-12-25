@@ -13,7 +13,11 @@
 #   ordinary file that holds nothing but imports, one of them a line that reads
 #   @AGENTS.md or @./AGENTS.md, Claude gets the block through that import: once
 #   AGENTS.md holds the block, CLAUDE.md gets none, and a whole block it
-#   already holds is taken out.
+#   already holds is taken out. A CLAUDE.md that is not there yet is created that
+#   way, as the one line @AGENTS.md, so that Claude also gets whatever else
+#   AGENTS.md says. If AGENTS.md cannot hold the block, for example because it is
+#   a link elsewhere or its markers are damaged, CLAUDE.md is created with the
+#   block itself.
 # - Sets a model for Claude sessions in the target: the one the guide
 #   recommends for the session that coordinates. It goes into the target's
 #   .claude/settings.json, which is committed with the guide and so reaches
@@ -225,11 +229,13 @@ done
 
 # A CLAUDE.md that is nothing but imports, AGENTS.md among them, gets the block
 # through that import, and a block of its own would be loaded twice. Both have to be
-# ordinary files that this run may write. Whether CLAUDE.md really goes without a
-# block is settled further down, once AGENTS.md has been written and holds one.
+# ordinary files that this run may write. A CLAUDE.md that is not there yet is to be
+# created as such a file. Whether CLAUDE.md really goes without a block is settled
+# further down, once AGENTS.md has been written and holds one.
 imported_file=""
-if [ "$pointer_files" = " CLAUDE.md AGENTS.md" ] && [ -f "$target/CLAUDE.md" ] &&
-  imports_only with-block < "$target/CLAUDE.md" && can_hold_block "$target/AGENTS.md"; then
+if [ "$pointer_files" = " CLAUDE.md AGENTS.md" ] &&
+  { [ ! -e "$target/CLAUDE.md" ] || imports_only with-block < "$target/CLAUDE.md"; } &&
+  can_hold_block "$target/AGENTS.md"; then
   imported_file=CLAUDE.md
 fi
 
@@ -364,20 +370,32 @@ else
   echo "copied the rest of the guide to $dest"
 fi
 
-# With an importing CLAUDE.md, AGENTS.md is written first, so that the block is in
-# place there before CLAUDE.md goes without one.
+# With a CLAUDE.md that imports AGENTS.md, or is to be created that way, AGENTS.md is
+# written first, so that the block is in place there before CLAUDE.md goes without one.
 order="$pointer_files"
 if [ -n "$imported_file" ]; then order=" AGENTS.md CLAUDE.md"; fi
 taken_out=""
+created_import=""
 for f in $order; do
   file="$target/$f"
   if [ "$f" = "$imported_file" ]; then
     # AGENTS.md has just been written. Unless it now holds a whole block, and CLAUDE.md
-    # is still nothing but imports, CLAUDE.md is treated like any other file.
-    if ! holds_block "$target/AGENTS.md" || ! imports_only with-block < "$file"; then imported_file=""; fi
+    # is still missing or nothing but imports, CLAUDE.md is treated like any other file.
+    if ! holds_block "$target/AGENTS.md"; then
+      imported_file=""
+    elif [ -e "$file" ] && ! imports_only with-block < "$file"; then
+      imported_file=""
+    fi
   fi
   if [ ! -e "$file" ]; then
     new_file "$file"
+    if [ "$f" = "$imported_file" ]; then
+      echo "@AGENTS.md" > "$tmp/new"
+      put_in_place "$file"
+      created_import="$f"
+      echo "created $f: it imports AGENTS.md, which holds the block, so it needs none of its own"
+      continue
+    fi
     cat "$src/pointer.md" > "$tmp/new"
     put_in_place "$file"
     echo "created $f"
@@ -598,9 +616,19 @@ if [ "$local_only" -eq 1 ]; then
   keep_out "/${prefix}.orca/" .orca
   for f in $pointer_files; do
     if [ "$f" = "$imported_file" ]; then
-      # A CLAUDE.md that gets the block through its import needs no exclude entry.
-      if [ "$f" = "$taken_out" ] && git -C "$target" ls-files --error-unmatch -- "$f" > /dev/null 2>&1; then
-        echo "note: the block was taken out of $f, which git tracks; git shows any difference from what it has staged"
+      # An importing CLAUDE.md is kept out of commits if the installer made it: in this
+      # run, or in an earlier one that left its rule in the exclude file. Any other one
+      # may be somebody's own file, which looks the same, and gets no rule.
+      if git -C "$target" ls-files --error-unmatch -- "$f" > /dev/null 2>&1; then
+        if [ "$f" = "$taken_out" ]; then
+          echo "note: the block was taken out of $f, which git tracks; git shows any difference from what it has staged"
+        elif [ "$f" = "$created_import" ]; then
+          echo "note: $f is tracked by git, so the import in it will show up as a change"
+        fi
+      elif [ "$f" = "$created_import" ] || { [ -e "$exclude" ] && grep -qxF -- "/${prefix}${f}" "$exclude"; }; then
+        keep_out "/${prefix}${f}" "$f"
+      elif [ "$(cat "$target/$f")" = "@AGENTS.md" ] && [ -n "$(git -C "$target" ls-files --others --exclude-standard -- "$f")" ]; then
+        echo "note: $f was already here and imports AGENTS.md, so it was not excluded"
       fi
       continue
     fi

@@ -134,6 +134,8 @@ gh repo clone trewq34/orca-delegation-guide ~/git/orca-delegation-guide
 ~/git/orca-delegation-guide/.orca/install.sh /path/to/repository
 ```
 
+The installer puts a short block that names the guide into `AGENTS.md`. If there is no `CLAUDE.md`, it creates one with the single line `@AGENTS.md`, so Claude loads the block and the rest of `AGENTS.md` through that import. A `CLAUDE.md` that is already there gets the block itself, unless it holds nothing but imports and `AGENTS.md` is one of them.
+
 The installer also sets a model for Claude sessions in that repository, in its `.claude/settings.json`, which is committed with the guide; `--no-model` leaves that file alone. Add `--local-only` to keep the guide out of that repository's commits. The `README.md` at the top of the guide's repository says what that does and where it falls short.
 
 ### 7. Check, then test
