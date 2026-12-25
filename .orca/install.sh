@@ -13,7 +13,11 @@
 #   ordinary file that holds nothing but imports, one of them a line that reads
 #   @AGENTS.md or @./AGENTS.md, Claude gets the block through that import: once
 #   AGENTS.md holds the block, CLAUDE.md gets none, and a whole block it
-#   already holds is taken out.
+#   already holds is taken out. A CLAUDE.md that is not there yet is made such a
+#   file, the one line @AGENTS.md, so that Claude also gets whatever else
+#   AGENTS.md says. It is created with the block and becomes the import once
+#   AGENTS.md holds the block; if AGENTS.md cannot be given it, for example
+#   because it is a link elsewhere or its markers are damaged, the block stays.
 # - Sets a model for Claude sessions in the target: the one the guide
 #   recommends for the session that coordinates. It goes into the target's
 #   .claude/settings.json, which is committed with the guide and so reaches
@@ -23,7 +27,10 @@
 #   --no-model leaves the file alone altogether.
 # - With --local-only, also lists the guide in the repository's private
 #   exclude file (.git/info/exclude) so it stays out of commits. If that file
-#   cannot be used, nothing is installed.
+#   cannot be used, nothing is installed. A CLAUDE.md that is not there yet is
+#   then created with the block and keeps it, because AGENTS.md may reach a new
+#   git worktree without the block. An import that is already there stays, and
+#   is not kept out of commits.
 # - Never writes through a symbolic link: it names the link and installs the
 #   rest, or nothing if .orca itself is one.
 # - The exit code is 1 if a file was refused, or if --local-only could not keep
@@ -173,6 +180,11 @@ can_hold_block() {
   [ -z "${found// /}" ] || one_block $found
 }
 
+# is_there <path>: succeeds for anything of that name, a link that leads nowhere too.
+is_there() {
+  [ -e "$1" ] || [ -L "$1" ]
+}
+
 # holds_block <file>: succeeds if the file is an ordinary file with one whole block.
 holds_block() {
   local found
@@ -213,6 +225,7 @@ done
 
 pointer_files=""
 linked_file=""
+not_there=" " # the pointer files that this run is to create
 for f in CLAUDE.md AGENTS.md; do
   if [ "$f" = CLAUDE.md ]; then other=AGENTS.md; else other=CLAUDE.md; fi
   if is_link_to "$f" "$other"; then
@@ -220,6 +233,7 @@ for f in CLAUDE.md AGENTS.md; do
     echo "$f is a link to $other, so it needs no block of its own"
   elif may_write "$target/$f" "$f"; then
     pointer_files="$pointer_files $f"
+    if ! is_there "$target/$f"; then not_there="$not_there$f "; fi
   fi
 done
 
@@ -231,6 +245,15 @@ imported_file=""
 if [ "$pointer_files" = " CLAUDE.md AGENTS.md" ] && [ -f "$target/CLAUDE.md" ] &&
   imports_only with-block < "$target/CLAUDE.md" && can_hold_block "$target/AGENTS.md"; then
   imported_file=CLAUDE.md
+fi
+
+# A CLAUDE.md that is not there yet is to become such a file, if AGENTS.md can hold the
+# block. With --local-only it keeps the block: a new git worktree gets a tracked
+# AGENTS.md as last committed, without the block, and an import would lead to that.
+make_import=0
+if [ "$local_only" -eq 0 ] && [ "$pointer_files" = " CLAUDE.md AGENTS.md" ] &&
+  [ "$not_there" != "${not_there/ CLAUDE.md /}" ] && can_hold_block "$target/AGENTS.md"; then
+  make_import=1
 fi
 
 # The file that gets the model for Claude sessions in the target. The shared settings
@@ -351,6 +374,13 @@ drop_new() {
   writing=""
 }
 
+# leave_alone <name> <what happened>: for a pointer file that somebody else touched meanwhile.
+leave_alone() {
+  if [ -n "$tmp" ]; then drop_new; fi
+  rc=1
+  echo "warning: $1 $2 while the installer ran; left unchanged. Run the installer again." >&2
+}
+
 mkdir -p "$dest"
 for f in $copy_files; do
   new_file "$dest/$f"
@@ -371,6 +401,11 @@ if [ -n "$imported_file" ]; then order=" AGENTS.md CLAUDE.md"; fi
 taken_out=""
 for f in $order; do
   file="$target/$f"
+  if [ "$not_there" != "${not_there/ $f /}" ] && is_there "$file"; then
+    leave_alone "$f" appeared
+    if [ "$f" = CLAUDE.md ]; then make_import=0; fi
+    continue
+  fi
   if [ "$f" = "$imported_file" ]; then
     # AGENTS.md has just been written. Unless it now holds a whole block, and CLAUDE.md
     # is still nothing but imports, CLAUDE.md is treated like any other file.
@@ -379,6 +414,13 @@ for f in $order; do
   if [ ! -e "$file" ]; then
     new_file "$file"
     cat "$src/pointer.md" > "$tmp/new"
+    # Looked at again right before the rename. Something put there between this look and
+    # the rename is not seen: a file is replaced, and a directory gets the new file in it.
+    if is_there "$file"; then
+      leave_alone "$f" appeared
+      if [ "$f" = CLAUDE.md ]; then make_import=0; fi
+      continue
+    fi
     put_in_place "$file"
     echo "created $f"
     continue
@@ -410,9 +452,7 @@ for f in $order; do
       taken_out="$f"
       echo "took the block out of $f: it imports AGENTS.md, which holds the block"
     else
-      drop_new
-      rc=1
-      echo "warning: $f changed while the installer ran; left unchanged. Run the installer again." >&2
+      leave_alone "$f" changed
     fi
   elif [ $# -eq 0 ]; then
     new_file "$file"
@@ -435,6 +475,33 @@ for f in $order; do
     echo "         Delete every line that belongs to the block, markers included, then run the installer again." >&2
   fi
 done
+
+# The CLAUDE.md created above holds the block, so Claude had it whatever happened to
+# AGENTS.md. Now that AGENTS.md should hold it too, CLAUDE.md becomes the import. Both
+# are looked at right before the rename: without a whole block in AGENTS.md, CLAUDE.md
+# keeps its own, and a CLAUDE.md that somebody has changed does not become the import.
+# A change to either file between this look and the rename is not seen: what is written
+# to CLAUDE.md in that moment is lost, and a block taken out of AGENTS.md is missed.
+if [ "$make_import" -eq 1 ]; then
+  file="$target/CLAUDE.md"
+  if [ -f "$file" ] && [ ! -L "$file" ]; then
+    new_file "$file"
+    echo "@AGENTS.md" > "$tmp/new"
+  fi
+  if [ ! -f "$file" ] || [ -L "$file" ] || ! cmp -s "$src/pointer.md" "$file"; then
+    if [ -n "$tmp" ]; then drop_new; fi
+    rc=1
+    echo "warning: CLAUDE.md changed while the installer ran, so it was not made an import of AGENTS.md." >&2
+    if [ -d "$file" ]; then echo "         It is a directory now; a file called new in it may be the installer's." >&2; fi
+    echo "         Look at what is there, then run the installer again." >&2
+  elif ! holds_block "$target/AGENTS.md"; then
+    drop_new
+    echo "AGENTS.md does not hold the block, so CLAUDE.md keeps its own"
+  else
+    put_in_place "$file"
+    echo "made CLAUDE.md an import of AGENTS.md, which holds the block, so it needs none of its own"
+  fi
+fi
 
 # ------------------------------------------------- the model for Claude sessions
 
@@ -601,6 +668,10 @@ if [ "$local_only" -eq 1 ]; then
       # A CLAUDE.md that gets the block through its import needs no exclude entry.
       if [ "$f" = "$taken_out" ] && git -C "$target" ls-files --error-unmatch -- "$f" > /dev/null 2>&1; then
         echo "note: the block was taken out of $f, which git tracks; git shows any difference from what it has staged"
+      elif [ "$f" != "$taken_out" ]; then
+        echo "note: $f was already here and imports AGENTS.md, so it was left as it is; the installer does not keep it out of commits."
+        echo "      For the --local-only layout, delete $f and run this again: it is then created with the block,"
+        echo "      and kept out of commits unless git tracks it."
       fi
       continue
     fi

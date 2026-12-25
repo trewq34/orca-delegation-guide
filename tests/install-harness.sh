@@ -13,6 +13,7 @@ END='<!-- orca-delegation:end -->'
 # Keep the user's own git settings (a global ignore file, for one) out of the results.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 HOME="$W/home" XDG_CONFIG_HOME="$W/home"
 mkdir "$W/home"
+printf '@AGENTS.md\n' > "$W/import" # what the installer makes of a CLAUDE.md that is not there
 
 pass=0
 fail=0
@@ -37,7 +38,7 @@ run "$W/new"
 wantrc "I1 exit 0" 0
 want "I1 says copied" "copied the guide to $W/new/.orca"
 want "I1 says created" "created CLAUDE.md"
-yes "I1 CLAUDE.md is the block" same "$PTR" "$W/new/CLAUDE.md"
+yes "I1 CLAUDE.md is the import of AGENTS.md" same "$W/import" "$W/new/CLAUDE.md"
 yes "I1 AGENTS.md is the block" same "$PTR" "$W/new/AGENTS.md"
 yes "I1 script is executable" [ -x "$W/new/.orca/check.sh" ]
 : > "$W/plainfile"
@@ -48,7 +49,8 @@ echo "old" > "$W/new/.orca/routing.md"
 chmod 644 "$W/new/.orca/check.sh"
 run "$W/new"
 want "I1b says refreshed" "refreshed the block in AGENTS.md"
-yes "I1b block still there once" same "$PTR" "$W/new/CLAUDE.md"
+yes "I1b block still there once" same "$PTR" "$W/new/AGENTS.md"
+yes "I1b CLAUDE.md is still the import" same "$W/import" "$W/new/CLAUDE.md"
 yes "I1b guide file replaced" same "$TPL/.orca/routing.md" "$W/new/.orca/routing.md"
 yes "I1b an older script that was not executable is made so" [ -x "$W/new/.orca/check.sh" ]
 yes "I1b local.md untouched" [ "$(cat "$W/new/.orca/local.md")" = "my notes" ]
@@ -547,7 +549,8 @@ wantrc "I8o line break at the end of the path: exit 1" 1
 mkdir -p "$W/cd/work/target" "$W/cd/elsewhere/target"
 (cd "$W/cd/work" && CDPATH=. bash "$INS" target > "$W/out" 2>&1; echo $? > "$W/rc")
 yes "I9 CDPATH=.: guide in the target" same "$TPL/.orca/README.md" "$W/cd/work/target/.orca/README.md"
-yes "I9 CDPATH=.: pointer in the target" same "$PTR" "$W/cd/work/target/CLAUDE.md"
+yes "I9 CDPATH=.: pointer in the target" same "$PTR" "$W/cd/work/target/AGENTS.md"
+yes "I9 CDPATH=.: import in the target" same "$W/import" "$W/cd/work/target/CLAUDE.md"
 yes "I9 CDPATH=.: nothing beside the target" [ "$(ls -A "$W/cd/work")" = target ]
 wantrc "I9 exit 0" 0
 rm -rf "$W/cd/work/target"
@@ -578,8 +581,9 @@ for f in $installed; do
 done
 for f in CLAUDE.md AGENTS.md; do
   yes "I10 new repository: $f is an ordinary file" plain "$W/fresh/$f"
-  yes "I10 new repository: $f is the pointer block" same "$PTR" "$W/fresh/$f"
 done
+yes "I10 new repository: AGENTS.md is the pointer block" same "$PTR" "$W/fresh/AGENTS.md"
+yes "I10 new repository: CLAUDE.md is the import of AGENTS.md" same "$W/import" "$W/fresh/CLAUDE.md"
 yes "I10 new repository: the installer stages nothing" [ "$(git -C "$W/fresh" ls-files 2>&1; echo "rc=$?")" = "rc=0" ]
 yes "I10 new repository: everything can be staged" git -C "$W/fresh" add -A
 yes "I10 new repository: and committed" commit "$W/fresh"
@@ -603,6 +607,7 @@ fi
 
 # I11 a CLAUDE.md that is nothing but imports, AGENTS.md among them, gets the block through the import
 imp() { mkdir -p "$W/$1"; printf '@AGENTS.md\n@.claude/working-agreements.md\n' > "$W/$1/CLAUDE.md"; }
+LEFT="note: CLAUDE.md was already here and imports AGENTS.md, so it was left as it is; the installer does not keep it out of commits."
 with_block() { { cat "$1"; echo; cat "$PTR"; } > "$2"; } # what the installer makes of a file it appends the block to
 imp i1
 cp "$W/i1/CLAUDE.md" "$W/imports"
@@ -778,7 +783,7 @@ commit "$W/i12"
 run --local-only --no-model "$W/i12"
 wantrc "I11m local-only: exit 0" 0
 want "I11m local-only: AGENTS.md is kept out of commits" "kept out of commits: /AGENTS.md"
-wantnot "I11m local-only: no note about CLAUDE.md, which was not touched" "note: CLAUDE.md"
+want "I11m local-only: says that CLAUDE.md was left as it is" "$LEFT"
 wantnot "I11m local-only: no rule for CLAUDE.md" "kept out of commits: /CLAUDE.md"
 yes "I11m local-only: git shows nothing" [ "$(git -C "$W/i12" status --porcelain 2>&1; echo "rc=$?")" = "rc=0" ]
 repo "$W/i13"
@@ -889,7 +894,7 @@ if [ "$(id -u)" != 0 ]; then
   chmod 755 "$W/m18/.claude"
   want "I12 .claude cannot be written to: refused" "refused: .claude is a directory you cannot write to"
   wantrc "I12 .claude cannot be written to: exit 1" 1
-  yes "I12 .claude cannot be written to: the guide is installed all the same" same "$PTR" "$W/m18/CLAUDE.md"
+  yes "I12 .claude cannot be written to: the guide is installed all the same" same "$PTR" "$W/m18/AGENTS.md"
 else
   echo "SKIP I12 the unwritable directory needs a user who is not root"
 fi
@@ -950,6 +955,193 @@ if command -v jq > /dev/null 2>&1; then
   yes "I12 local-only, a tracked personal file: git shows nothing" [ "$(git -C "$W/m19" status --porcelain 2>&1; echo "rc=$?")" = "rc=0" ]
   wantnot "I12 local-only, a tracked personal file: no rule that could not work" "kept out of commits: /$LSET"
 fi
+
+# I13 a CLAUDE.md that is not there is created as the import of AGENTS.md
+CREATED="made CLAUDE.md an import of AGENTS.md, which holds the block, so it needs none of its own"
+IMPORTS="CLAUDE.md imports AGENTS.md, which holds the block, so it needs none of its own"
+mkdir "$W/c1"
+printf '# Agents\n\nRules.\n' > "$W/c1/AGENTS.md"
+with_block "$W/c1/AGENTS.md" "$W/expected"
+run --no-model "$W/c1"
+wantrc "I13 AGENTS.md with content: exit 0" 0
+want "I13 AGENTS.md with content: says how CLAUDE.md was made" "$CREATED"
+yes "I13 AGENTS.md with content: CLAUDE.md is the one line" same "$W/import" "$W/c1/CLAUDE.md"
+yes "I13 AGENTS.md with content: its text is kept, then the block" same "$W/expected" "$W/c1/AGENTS.md"
+yes "I13 AGENTS.md with content: the import comes after the block is in AGENTS.md" [ "$(grep -oE '^(added the block to the end of AGENTS|made CLAUDE)' "$W/out" | tr '\n' ' ')" = "added the block to the end of AGENTS made CLAUDE " ]
+no "I13 AGENTS.md with content: no temporary files left" leftovers "$W/c1"
+run --no-model "$W/c1"
+wantrc "I13 second run: exit 0" 0
+want "I13 second run: says why CLAUDE.md is left alone" "$IMPORTS"
+wantnot "I13 second run: nothing created" "created"
+yes "I13 second run: CLAUDE.md unchanged" same "$W/import" "$W/c1/CLAUDE.md"
+yes "I13 second run: AGENTS.md unchanged" same "$W/expected" "$W/c1/AGENTS.md"
+rm "$W/c1/CLAUDE.md"
+run --no-model "$W/c1"
+yes "I13 AGENTS.md already holds the block: CLAUDE.md is the one line" same "$W/import" "$W/c1/CLAUDE.md"
+yes "I13 AGENTS.md already holds the block: still once" same "$W/expected" "$W/c1/AGENTS.md"
+mkdir "$W/c2"
+run --no-model "$W/c2"
+wantrc "I13b neither file: exit 0" 0
+want "I13b neither file: AGENTS.md created" "created AGENTS.md"
+want "I13b neither file: CLAUDE.md created" "$CREATED"
+yes "I13b neither file: AGENTS.md is the block" same "$PTR" "$W/c2/AGENTS.md"
+yes "I13b neither file: CLAUDE.md is the one line" same "$W/import" "$W/c2/CLAUDE.md"
+yes "I13b neither file: usual permissions" [ "$(mode "$W/c2/CLAUDE.md")" = "$(mode "$W/plainfile")" ]
+# AGENTS.md cannot hold the block: CLAUDE.md is created with the block itself
+# fallback "label" exit-code: looks at what a run on $W/c3 made
+fallback() {
+  run --no-model "$W/c3"
+  yes "I13c $1: CLAUDE.md is the block itself" same "$PTR" "$W/c3/CLAUDE.md"
+  wantnot "I13c $1: no import claimed" "import"
+  wantrc "I13c $1: exit $2" "$2"
+}
+for damage in "S half" "one old E" "S old E S old E"; do
+  rm -rf "$W/c3"; mkdir "$W/c3"
+  lines $damage > "$W/c3/AGENTS.md"
+  cp "$W/c3/AGENTS.md" "$W/before"
+  fallback "damaged AGENTS.md ($damage)" 0
+  want "I13c damaged AGENTS.md ($damage): warned" "warning: AGENTS.md does not hold one start marker followed by one end marker"
+  yes "I13c damaged AGENTS.md ($damage): left as it was" same "$W/before" "$W/c3/AGENTS.md"
+done
+rm -rf "$W/c3"; mkdir "$W/c3"
+echo "outside" > "$W/outside-agents.md"
+ln -s ../outside-agents.md "$W/c3/AGENTS.md"
+fallback "AGENTS.md is a link elsewhere" 1
+yes "I13c AGENTS.md is a link elsewhere: not written through" [ "$(cat "$W/outside-agents.md")" = outside ]
+rm -rf "$W/c3"; mkdir -p "$W/c3/AGENTS.md"
+fallback "AGENTS.md is a directory" 1
+if [ "$(id -u)" != 0 ]; then
+  rm -rf "$W/c3"; mkdir "$W/c3"
+  echo "locked" > "$W/c3/AGENTS.md"
+  chmod 444 "$W/c3/AGENTS.md"
+  fallback "read-only AGENTS.md" 1
+  yes "I13c read-only AGENTS.md: untouched" [ "$(cat "$W/c3/AGENTS.md")" = locked ]
+else
+  echo "SKIP I13c read-only AGENTS.md needs a user who is not root"
+fi
+# AGENTS.md passes every check and then cannot be replaced: Claude still gets the block
+mkdir "$W/failagents" "$W/hook"
+printf '#!/bin/bash\ncase "$*" in */AGENTS.md) echo "mv: denied" >&2; exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$W/failagents/mv"
+chmod +x "$W/failagents/mv"
+for was in there missing; do
+  d="$W/c7$was"
+  mkdir "$d"
+  [ "$was" = there ] && echo "# Agents" > "$d/AGENTS.md"
+  PATH="$W/failagents:$PATH" run --no-model "$d"
+  wantrc "I13d the write to AGENTS.md ($was) fails: exit 1" 1
+  want "I13d the write to AGENTS.md ($was) fails: says so" "stopped while writing $d/AGENTS.md"
+  yes "I13d the write to AGENTS.md ($was) fails: CLAUDE.md is the block itself" same "$PTR" "$d/CLAUDE.md"
+  no "I13d the write to AGENTS.md ($was) fails: no temporary files left" leftovers "$d"
+done
+yes "I13d the write to AGENTS.md fails: AGENTS.md is as it was" [ "$(cat "$W/c7there/AGENTS.md")" = "# Agents" ]
+# Somebody else writes while the installer runs. The stand-ins for mv and cat do their
+# work and then, if the last argument ends in $AT, run $HOOK in the target.
+for tool in mv cat; do
+  printf '#!/bin/bash\n/bin/%s "$@" || exit 1\nfor last; do :; done\ncase "$last" in *"$AT") cd "$IN" && eval "$HOOK" ;; esac\nexit 0\n' "$tool" > "$W/hook/$tool"
+  chmod +x "$W/hook/$tool"
+done
+meanwhile() { # <last argument ends in> <command> [installer options]
+  local at="$1" hook="$2"; shift 2
+  rm -rf "$W/c8"; mkdir "$W/c8"
+  IN="$W/c8" AT="$at" HOOK="$hook" PATH="$W/hook:$PATH" run --no-model "$@" "$W/c8"
+}
+APPEARED="warning: CLAUDE.md appeared while the installer ran; left unchanged. Run the installer again."
+# early: before CLAUDE.md has its turn. late: when its new content is ready to be put in place.
+for at in "early .orca/setup.md" "late .orca/pointer.md"; do
+  set -- $at
+  [ "$1" = late ] && hook='[ ! -d .orca/../.orca-install.* ] || [ -e CLAUDE.md ] || ' || hook=
+  meanwhile "$2" "$hook"'echo mine > CLAUDE.md'
+  yes "I13e a CLAUDE.md appears, $1: kept" [ "$(cat "$W/c8/CLAUDE.md")" = mine ]
+  want "I13e a CLAUDE.md appears, $1: says so" "$APPEARED"
+  wantrc "I13e a CLAUDE.md appears, $1: exit 1" 1
+  no "I13e a CLAUDE.md appears, $1: no temporary files left" leftovers "$W/c8"
+  meanwhile "$2" "$hook"'mkdir CLAUDE.md'
+  yes "I13e a directory CLAUDE.md appears, $1: nothing put in it" [ -d "$W/c8/CLAUDE.md" -a -z "$(ls -A "$W/c8/CLAUDE.md")" ]
+  want "I13e a directory CLAUDE.md appears, $1: says so" "$APPEARED"
+  wantrc "I13e a directory CLAUDE.md appears, $1: exit 1" 1
+  meanwhile "$2" "$hook"'ln -s nowhere.md CLAUDE.md'
+  yes "I13e a link CLAUDE.md appears, $1: still the link" [ "$(readlink "$W/c8/CLAUDE.md")" = nowhere.md ]
+  wantrc "I13e a link CLAUDE.md appears, $1: exit 1" 1
+done
+run --no-model "$W/c8"
+wantrc "I13e the link is refused on the next run: exit 1" 1
+meanwhile /AGENTS.md 'echo mine > CLAUDE.md'
+yes "I13f CLAUDE.md is changed before it becomes the import: kept" [ "$(cat "$W/c8/CLAUDE.md")" = mine ]
+want "I13f CLAUDE.md is changed before it becomes the import: says so" "warning: CLAUDE.md changed while the installer ran, so it was not made an import of AGENTS.md."
+wantrc "I13f CLAUDE.md is changed before it becomes the import: exit 1" 1
+# a directory made inside the rename itself gets the new file: the output must not say it was left unchanged
+mkdir "$W/lastmoment" "$W/c13"
+printf '#!/bin/bash\ncase "$3" in */CLAUDE.md) [ -e "$3" ] || mkdir "$3" ;; esac\nexec /bin/mv "$@"\n' > "$W/lastmoment/mv"
+chmod +x "$W/lastmoment/mv"
+PATH="$W/lastmoment:$PATH" run --no-model "$W/c13"
+wantrc "I13f a directory is made inside the rename: exit 1" 1
+wantnot "I13f a directory is made inside the rename: no claim that it is unchanged" "left unchanged"
+want "I13f a directory is made inside the rename: says what may be in it" "a file called new in it may be the installer's"
+meanwhile /AGENTS.md 'echo mine > AGENTS.md'
+yes "I13f the block is gone from AGENTS.md again: CLAUDE.md keeps its own" same "$PTR" "$W/c8/CLAUDE.md"
+want "I13f the block is gone from AGENTS.md again: says so" "AGENTS.md does not hold the block, so CLAUDE.md keeps its own"
+no "I13f no temporary files left" leftovers "$W/c8"
+# --local-only: CLAUDE.md is created with the block itself, also next to an AGENTS.md with content
+status() { git -C "$1" status --porcelain 2>&1; echo "rc=$?"; }
+repo "$W/c4"
+run --local-only --no-model "$W/c4"
+wantrc "I13g local-only, neither file: exit 0" 0
+yes "I13g local-only, neither file: CLAUDE.md is the block" same "$PTR" "$W/c4/CLAUDE.md"
+yes "I13g local-only, neither file: git shows nothing" [ "$(status "$W/c4")" = "rc=0" ]
+repo "$W/c5"
+echo "# Agents" > "$W/c5/AGENTS.md"
+git -C "$W/c5" add AGENTS.md
+commit "$W/c5"
+for n in first second; do
+  run --local-only --no-model "$W/c5"
+  wantrc "I13g local-only, tracked AGENTS.md, $n run: exit 0" 0
+  yes "I13g local-only, tracked AGENTS.md, $n run: CLAUDE.md is the block" same "$PTR" "$W/c5/CLAUDE.md"
+  want "I13g local-only, tracked AGENTS.md, $n run: CLAUDE.md is kept out of commits" "kept out of commits: /CLAUDE.md"
+  yes "I13g local-only, tracked AGENTS.md, $n run: git shows AGENTS.md only" [ "$(git -C "$W/c5" status --porcelain)" = " M AGENTS.md" ]
+done
+# stopped before the exclude file was written: the next run puts it right
+mkdir "$W/failexclude"
+printf '#!/bin/bash\ncase "$*" in */info/exclude) exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$W/failexclude/mv"
+chmod +x "$W/failexclude/mv"
+repo "$W/c6"
+PATH="$W/failexclude:$PATH" run --local-only --no-model "$W/c6"
+wantrc "I13h local-only, stopped at the exclude file: exit 1" 1
+run --local-only --no-model "$W/c6"
+wantrc "I13h local-only, run again: exit 0" 0
+yes "I13h local-only, run again: git shows nothing" [ "$(status "$W/c6")" = "rc=0" ]
+# an import that is already there stays with --local-only, whoever wrote it, and a note says so
+AGAIN="For the --local-only layout, delete CLAUDE.md and run this again: it is then created with the block,"
+# stays "label" <directory> "what git status prints": two runs with --local-only
+stays() {
+  for n in first second; do
+    run --local-only --no-model "$2"
+    wantrc "I13i $1, $n run: exit 0" 0
+    yes "I13i $1, $n run: the import stays" same "$W/import" "$2/CLAUDE.md"
+    want "I13i $1, $n run: says so" "$LEFT"
+    want "I13i $1, $n run: says how to change it" "$AGAIN"
+    wantnot "I13i $1, $n run: not kept out of commits" "kept out of commits: /CLAUDE.md"
+    yes "I13i $1, $n run: git status" [ "$(git -C "$2" status --porcelain)" = "$3" ]
+  done
+}
+repo "$W/c9"
+run --no-model "$W/c9"
+stays "a plain install first" "$W/c9" "?? CLAUDE.md"
+repo "$W/c10"
+cp "$W/import" "$W/c10/CLAUDE.md"
+stays "the user's own, untracked" "$W/c10" "?? CLAUDE.md"
+repo "$W/c11"
+run --no-model "$W/c11"
+git -C "$W/c11" add CLAUDE.md
+commit "$W/c11"
+stays "tracked" "$W/c11" ""
+# deleted and run again, as the note says
+rm "$W/c9/CLAUDE.md" "$W/c11/CLAUDE.md"
+run --local-only --no-model "$W/c9"
+yes "I13j untracked, deleted and run again: CLAUDE.md is the block" same "$PTR" "$W/c9/CLAUDE.md"
+yes "I13j untracked, deleted and run again: git shows nothing" [ "$(status "$W/c9")" = "rc=0" ]
+run --local-only --no-model "$W/c11"
+yes "I13j tracked, deleted and run again: CLAUDE.md is the block" same "$PTR" "$W/c11/CLAUDE.md"
+want "I13j tracked, deleted and run again: says the change shows" "note: CLAUDE.md is tracked by git, so the block in it will show up as a change"
 
 echo "passed=$pass failed=$fail"
 chmod -R u+wX "$W"
