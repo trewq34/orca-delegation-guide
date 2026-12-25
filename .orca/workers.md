@@ -150,6 +150,6 @@ Read the failed worker's output first:
 Each provider that runs a worker receives the brief and every file that worker reads.
 
 - **Claude and Codex workers** run on the user's two subscriptions, and they are the only workers this guide uses. Anthropic receives what a Claude worker reads, and OpenAI what a Codex worker reads.
-- **A repository's `local.md`** may mark its contents as confidential and add limits of its own. Read it before the first worker.
+- **A repository's `local.md`** may mark its contents as confidential and add limits of its own. Read it straight after `README.md`.
 - **Text models are never reached with an API key.** GPT models go through Codex. The OpenAI API key in `mcp-and-media.md` is for image models only.
 - **Outside services** (search, media generation, any provider) must not receive the user's name, email, employer or project details in a query, prompt or file unless the user asks for that.
