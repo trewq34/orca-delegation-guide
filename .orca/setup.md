@@ -112,9 +112,11 @@ The servers the guide uses are listed in `.orca/mcp-servers.json`. Today that is
 
 If a server is already set up inside Claude Code or Codex, it appears under **In your agents**; choose **Move to Orca**.
 
+**Servers for one repository.** A server that only one project needs is set up in Orca as well, not in the repository. Add it as above, then choose where it is offered: each server's page has a **Workspaces** checklist, and **Settings → Repository → MCP servers** shows the same choice as one switch per server for that repository. To use one service with different credentials in two repositories, add it once for each under its own name (for example `tracker-acme` and `tracker-beta`), sign each one in, and tick only its repository. This paragraph follows Orca's documentation; the switches were not tried when the guide was written.
+
 Confirm: `orca mcp list` shows every server named in the file. The check does this comparison, and also reports a server that is switched off for an agent or for new workspaces. It needs `jq` for that; without it, it marks the servers UNKNOWN. Recent versions of macOS include `jq`; elsewhere install it with your package manager. Documentation: [MCP servers in Orca](https://orca.dev/docs/agents/mcp-servers).
 
-Why the list is not a `.mcp.json` at the top of the repository: only Claude Code loads that file. Codex keeps its servers in its own settings, so it would not see it, and Claude sessions would get a second copy of the server with a separate sign-in. Nothing loads `.orca/mcp-servers.json` by itself. It is the list to paste into Orca and the list the check compares against. To add a server to the guide, add it to `.orca/mcp-servers.json` in the guide's own repository, `trewq34/orca-delegation-guide`, and say when to use it in `mcp-and-media.md`.
+Why the list is not a `.mcp.json` at the top of the repository: only Claude Code loads that file. Codex keeps its servers in its own settings, so it would not see it, and Claude sessions would get a second copy of the server with a separate sign-in. A repository file with the credentials kept in Orca's project secrets does not work for workers either. Tested on 2026-12-25 with Orca 1.4.322: a Claude worker loaded a server from `.mcp.json` and a Codex worker one from `.codex/config.toml`, but neither received a project secret, because Orca gives those to terminals and workers run as chats. A Claude session started in a terminal did receive it, after Orca was restarted, and first stopped at Claude Code's question about the new server. A secret whose name begins with `ORCA_` reached nothing. Nothing loads `.orca/mcp-servers.json` by itself. It is the list to paste into Orca and the list the check compares against. To add a server to the guide, add it to `.orca/mcp-servers.json` in the guide's own repository, `trewq34/orca-delegation-guide`, and say when to use it in `mcp-and-media.md`.
 
 ### 5. Local tools (optional)
 
@@ -173,7 +175,7 @@ Orca has a check of its own that overlaps with this one: `orca vm env doctor` lo
 Three things are set per person in Orca and are not controlled by this guide:
 
 - **Agent permissions.** By default Orca starts agents with their permission prompts switched off, so a worker can run commands and edit files without asking. **Settings → Agents → Agent Permissions** switches between that (**Yolo**) and **Manual**. Choose deliberately; the guide's advice to give workers narrow tasks matters most in the default mode. The check cannot see this setting.
-- **Which agents and workspaces get an MCP server.** Each server's page under **Settings → MCP servers** has a switch per agent and a checklist of workspaces. The check reports a server that is switched off for an agent or for new workspaces.
+- **Which agents and workspaces get an MCP server.** Each server's page under **Settings → MCP servers** has a switch per agent and a checklist of workspaces. **Settings → Repository → MCP servers** has the same choice for one repository (step 4). The check reports a server that is switched off for an agent or for new workspaces.
 - **Which account an agent uses.** An account added under **Settings → AI Provider Accounts** (or with `orca account add`) replaces the agent's own sign-in for sessions that Orca starts. The check accepts either.
 
 ## What will still differ between people
