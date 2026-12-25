@@ -607,6 +607,7 @@ fi
 
 # I11 a CLAUDE.md that is nothing but imports, AGENTS.md among them, gets the block through the import
 imp() { mkdir -p "$W/$1"; printf '@AGENTS.md\n@.claude/working-agreements.md\n' > "$W/$1/CLAUDE.md"; }
+LEFT="note: CLAUDE.md was already here and imports AGENTS.md, so it was left as it is; the installer does not keep it out of commits."
 with_block() { { cat "$1"; echo; cat "$PTR"; } > "$2"; } # what the installer makes of a file it appends the block to
 imp i1
 cp "$W/i1/CLAUDE.md" "$W/imports"
@@ -782,7 +783,7 @@ commit "$W/i12"
 run --local-only --no-model "$W/i12"
 wantrc "I11m local-only: exit 0" 0
 want "I11m local-only: AGENTS.md is kept out of commits" "kept out of commits: /AGENTS.md"
-wantnot "I11m local-only: no note about CLAUDE.md, which was not touched" "note: CLAUDE.md"
+want "I11m local-only: says that CLAUDE.md was left as it is" "$LEFT"
 wantnot "I11m local-only: no rule for CLAUDE.md" "kept out of commits: /CLAUDE.md"
 yes "I11m local-only: git shows nothing" [ "$(git -C "$W/i12" status --porcelain 2>&1; echo "rc=$?")" = "rc=0" ]
 repo "$W/i13"
@@ -1066,8 +1067,16 @@ run --no-model "$W/c8"
 wantrc "I13e the link is refused on the next run: exit 1" 1
 meanwhile /AGENTS.md 'echo mine > CLAUDE.md'
 yes "I13f CLAUDE.md is changed before it becomes the import: kept" [ "$(cat "$W/c8/CLAUDE.md")" = mine ]
-want "I13f CLAUDE.md is changed before it becomes the import: says so" "warning: CLAUDE.md changed while the installer ran; left unchanged. Run the installer again."
+want "I13f CLAUDE.md is changed before it becomes the import: says so" "warning: CLAUDE.md changed while the installer ran, so it was not made an import of AGENTS.md."
 wantrc "I13f CLAUDE.md is changed before it becomes the import: exit 1" 1
+# a directory made inside the rename itself gets the new file: the output must not say it was left unchanged
+mkdir "$W/lastmoment" "$W/c13"
+printf '#!/bin/bash\ncase "$3" in */CLAUDE.md) [ -e "$3" ] || mkdir "$3" ;; esac\nexec /bin/mv "$@"\n' > "$W/lastmoment/mv"
+chmod +x "$W/lastmoment/mv"
+PATH="$W/lastmoment:$PATH" run --no-model "$W/c13"
+wantrc "I13f a directory is made inside the rename: exit 1" 1
+wantnot "I13f a directory is made inside the rename: no claim that it is unchanged" "left unchanged"
+want "I13f a directory is made inside the rename: says what may be in it" "a file called new in it may be the installer's"
 meanwhile /AGENTS.md 'echo mine > AGENTS.md'
 yes "I13f the block is gone from AGENTS.md again: CLAUDE.md keeps its own" same "$PTR" "$W/c8/CLAUDE.md"
 want "I13f the block is gone from AGENTS.md again: says so" "AGENTS.md does not hold the block, so CLAUDE.md keeps its own"
@@ -1100,50 +1109,39 @@ wantrc "I13h local-only, stopped at the exclude file: exit 1" 1
 run --local-only --no-model "$W/c6"
 wantrc "I13h local-only, run again: exit 0" 0
 yes "I13h local-only, run again: git shows nothing" [ "$(status "$W/c6")" = "rc=0" ]
-# a plain install first, then --local-only: the import becomes the block, unless something could be lost
+# an import that is already there stays with --local-only, whoever wrote it, and a note says so
+AGAIN="For the --local-only layout, delete CLAUDE.md and run this again: it is then created with the block,"
+# stays "label" <directory> "what git status prints": two runs with --local-only
+stays() {
+  for n in first second; do
+    run --local-only --no-model "$2"
+    wantrc "I13i $1, $n run: exit 0" 0
+    yes "I13i $1, $n run: the import stays" same "$W/import" "$2/CLAUDE.md"
+    want "I13i $1, $n run: says so" "$LEFT"
+    want "I13i $1, $n run: says how to change it" "$AGAIN"
+    wantnot "I13i $1, $n run: not kept out of commits" "kept out of commits: /CLAUDE.md"
+    yes "I13i $1, $n run: git status" [ "$(git -C "$2" status --porcelain)" = "$3" ]
+  done
+}
 repo "$W/c9"
 run --no-model "$W/c9"
-yes "I13i plain install first: CLAUDE.md is the import" same "$W/import" "$W/c9/CLAUDE.md"
-PATH="$W/failexclude:$PATH" run --local-only --no-model "$W/c9"
-wantrc "I13i then local-only, stopped at the exclude file: exit 1" 1
-for n in first second; do
-  run --local-only --no-model "$W/c9"
-  wantrc "I13i then local-only, $n whole run: exit 0" 0
-  yes "I13i then local-only, $n whole run: CLAUDE.md is the block" same "$PTR" "$W/c9/CLAUDE.md"
-  yes "I13i then local-only, $n whole run: git shows nothing" [ "$(status "$W/c9")" = "rc=0" ]
-done
-mkdir -p "$W/c9/sub [1]"
-run --no-model "$W/c9/sub [1]"
-run --local-only --no-model "$W/c9/sub [1]"
-want "I13i a directory below the top: says so" "replaced the import in CLAUDE.md with the block"
-yes "I13i a directory below the top: git shows nothing" [ "$(status "$W/c9")" = "rc=0" ]
-LEFT="note: CLAUDE.md was already here as an import of AGENTS.md and may be your own, so it was left as it is and not excluded."
+stays "a plain install first" "$W/c9" "?? CLAUDE.md"
 repo "$W/c10"
-echo "# Agents" > "$W/c10/AGENTS.md"
-run --no-model "$W/c10"
-run --local-only --no-model "$W/c10"
-wantrc "I13j AGENTS.md says more than the block: exit 0" 0
-yes "I13j AGENTS.md says more than the block: the import stays" same "$W/import" "$W/c10/CLAUDE.md"
-want "I13j AGENTS.md says more than the block: says so" "$LEFT"
-rm "$W/c10/CLAUDE.md"
-run --local-only --no-model "$W/c10"
-yes "I13j deleted and run again, as the note says: CLAUDE.md is the block" same "$PTR" "$W/c10/CLAUDE.md"
-want "I13j deleted and run again, as the note says: kept out of commits" "kept out of commits: /CLAUDE.md"
+cp "$W/import" "$W/c10/CLAUDE.md"
+stays "the user's own, untracked" "$W/c10" "?? CLAUDE.md"
 repo "$W/c11"
-cp "$W/import" "$W/c11/CLAUDE.md"
-for n in first second; do
-  run --local-only --no-model "$W/c11"
-  yes "I13k an import that was there before the guide, $n run: stays" same "$W/import" "$W/c11/CLAUDE.md"
-  want "I13k an import that was there before the guide, $n run: says so" "$LEFT"
-  yes "I13k an import that was there before the guide, $n run: not hidden" [ "$(git -C "$W/c11" status --porcelain)" = "?? CLAUDE.md" ]
-done
-repo "$W/c12"
-run --no-model "$W/c12"
-git -C "$W/c12" add CLAUDE.md
-commit "$W/c12"
-run --local-only --no-model "$W/c12"
-yes "I13l an import that git tracks: stays" same "$W/import" "$W/c12/CLAUDE.md"
-yes "I13l an import that git tracks: git shows nothing" [ "$(status "$W/c12")" = "rc=0" ]
+run --no-model "$W/c11"
+git -C "$W/c11" add CLAUDE.md
+commit "$W/c11"
+stays "tracked" "$W/c11" ""
+# deleted and run again, as the note says
+rm "$W/c9/CLAUDE.md" "$W/c11/CLAUDE.md"
+run --local-only --no-model "$W/c9"
+yes "I13j untracked, deleted and run again: CLAUDE.md is the block" same "$PTR" "$W/c9/CLAUDE.md"
+yes "I13j untracked, deleted and run again: git shows nothing" [ "$(status "$W/c9")" = "rc=0" ]
+run --local-only --no-model "$W/c11"
+yes "I13j tracked, deleted and run again: CLAUDE.md is the block" same "$PTR" "$W/c11/CLAUDE.md"
+want "I13j tracked, deleted and run again: says the change shows" "note: CLAUDE.md is tracked by git, so the block in it will show up as a change"
 
 echo "passed=$pass failed=$fail"
 chmod -R u+wX "$W"

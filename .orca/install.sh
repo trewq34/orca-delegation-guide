@@ -29,8 +29,8 @@
 #   exclude file (.git/info/exclude) so it stays out of commits. If that file
 #   cannot be used, nothing is installed. A CLAUDE.md that is not there yet is
 #   then created with the block and keeps it, because AGENTS.md may reach a new
-#   git worktree without the block. The import that an earlier run without
-#   --local-only made is replaced by the block if Claude loses nothing by it.
+#   git worktree without the block. An import that is already there stays, and
+#   is not kept out of commits.
 # - Never writes through a symbolic link: it names the link and installs the
 #   rest, or nothing if .orca itself is one.
 # - The exit code is 1 if a file was refused, or if --local-only could not keep
@@ -180,20 +180,6 @@ can_hold_block() {
   [ -z "${found// /}" ] || one_block $found
 }
 
-# only_block <file>: succeeds if the file is an ordinary file that is one whole block
-# from its first line to its last.
-only_block() {
-  holds_block "$1" || return 1
-  set -- "$1" $(markers_in "$1")
-  [ "$3" -eq 1 ] && [ "$5" -eq "$(LC_ALL=C awk 'END { print NR }' "$1")" ]
-}
-
-# is_the_import <file>: succeeds if the file is exactly what the installer makes of a
-# CLAUDE.md that imports AGENTS.md.
-is_the_import() {
-  [ -f "$1" ] && [ ! -L "$1" ] && printf '@AGENTS.md\n' | cmp -s - "$1"
-}
-
 # is_there <path>: succeeds for anything of that name, a link that leads nowhere too.
 is_there() {
   [ -e "$1" ] || [ -L "$1" ]
@@ -338,22 +324,6 @@ if [ "$local_only" -eq 1 ]; then
     echo "nothing was installed, because --local-only could not keep the guide out of commits" >&2
     exit 1
   fi
-  # The path goes into a pattern, so characters with a meaning there are escaped.
-  prefix="$(printf '%s' "$prefix" | LC_ALL=C sed 's/[][*?\\]/\\&/g')"
-fi
-
-# An earlier run without --local-only may have made CLAUDE.md the import. Nothing in the
-# file tells it from somebody's own, so it is replaced by the block only where Claude
-# loses nothing by it: AGENTS.md is the block and no more, and git does not track
-# CLAUDE.md. The guide also has to be there without its exclude rule, which is how a run
-# without --local-only leaves it; after a run with it, the import is not the installer's.
-import_to_block=0
-if [ "$local_only" -eq 1 ] && [ "$imported_file" = CLAUDE.md ] &&
-  is_the_import "$target/CLAUDE.md" && only_block "$target/AGENTS.md" && [ -f "$dest/pointer.md" ] &&
-  { [ ! -e "$exclude" ] || ! grep -qxF -- "/${prefix}.orca/" "$exclude"; } &&
-  ! git -C "$target" ls-files --error-unmatch -- CLAUDE.md > /dev/null 2>&1; then
-  import_to_block=1
-  imported_file=""
 fi
 
 # --------------------------------------------------------------------- writing
@@ -444,7 +414,8 @@ for f in $order; do
   if [ ! -e "$file" ]; then
     new_file "$file"
     cat "$src/pointer.md" > "$tmp/new"
-    # Looked at again right before the rename, which would replace a file.
+    # Looked at again right before the rename. Something put there between this look and
+    # the rename is not seen: a file is replaced, and a directory gets the new file in it.
     if is_there "$file"; then
       leave_alone "$f" appeared
       if [ "$f" = CLAUDE.md ]; then make_import=0; fi
@@ -452,17 +423,6 @@ for f in $order; do
     fi
     put_in_place "$file"
     echo "created $f"
-    continue
-  fi
-  if [ "$f" = CLAUDE.md ] && [ "$import_to_block" -eq 1 ]; then
-    new_file "$file"
-    cat "$src/pointer.md" > "$tmp/new"
-    if is_the_import "$file"; then
-      put_in_place "$file"
-      echo "replaced the import in $f with the block, so that the block does not depend on AGENTS.md"
-    else
-      leave_alone "$f" changed
-    fi
     continue
   fi
 
@@ -519,7 +479,9 @@ done
 # The CLAUDE.md created above holds the block, so Claude had it whatever happened to
 # AGENTS.md. Now that AGENTS.md should hold it too, CLAUDE.md becomes the import. Both
 # are looked at right before the rename: without a whole block in AGENTS.md, CLAUDE.md
-# keeps its own, and a CLAUDE.md that somebody has changed is left alone.
+# keeps its own, and a CLAUDE.md that somebody has changed does not become the import.
+# A change to either file between this look and the rename is not seen: what is written
+# to CLAUDE.md in that moment is lost, and a block taken out of AGENTS.md is missed.
 if [ "$make_import" -eq 1 ]; then
   file="$target/CLAUDE.md"
   if [ -f "$file" ] && [ ! -L "$file" ]; then
@@ -527,7 +489,11 @@ if [ "$make_import" -eq 1 ]; then
     echo "@AGENTS.md" > "$tmp/new"
   fi
   if [ ! -f "$file" ] || [ -L "$file" ] || ! cmp -s "$src/pointer.md" "$file"; then
-    leave_alone CLAUDE.md changed
+    if [ -n "$tmp" ]; then drop_new; fi
+    rc=1
+    echo "warning: CLAUDE.md changed while the installer ran, so it was not made an import of AGENTS.md." >&2
+    if [ -d "$file" ]; then echo "         It is a directory now; a file called new in it may be the installer's." >&2; fi
+    echo "         Look at what is there, then run the installer again." >&2
   elif ! holds_block "$target/AGENTS.md"; then
     drop_new
     echo "AGENTS.md does not hold the block, so CLAUDE.md keeps its own"
@@ -691,6 +657,8 @@ keep_out() {
 
 if [ -n "$exclude" ]; then
   mkdir -p "$info"
+  # The path goes into a pattern, so characters with a meaning there are escaped.
+  prefix="$(printf '%s' "$prefix" | LC_ALL=C sed 's/[][*?\\]/\\&/g')"
 fi
 
 if [ "$local_only" -eq 1 ]; then
@@ -700,9 +668,10 @@ if [ "$local_only" -eq 1 ]; then
       # A CLAUDE.md that gets the block through its import needs no exclude entry.
       if [ "$f" = "$taken_out" ] && git -C "$target" ls-files --error-unmatch -- "$f" > /dev/null 2>&1; then
         echo "note: the block was taken out of $f, which git tracks; git shows any difference from what it has staged"
-      elif is_the_import "$target/$f" && [ -n "$(git -C "$target" ls-files --others --exclude-standard -- "$f")" ]; then
-        echo "note: $f was already here as an import of AGENTS.md and may be your own, so it was left as it is and not excluded."
-        echo "      If the installer made it, delete it and run this again: $f then gets the block and is kept out of commits."
+      elif [ "$f" != "$taken_out" ]; then
+        echo "note: $f was already here and imports AGENTS.md, so it was left as it is; the installer does not keep it out of commits."
+        echo "      For the --local-only layout, delete $f and run this again: it is then created with the block,"
+        echo "      and kept out of commits unless git tracks it."
       fi
       continue
     fi

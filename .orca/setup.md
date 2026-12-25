@@ -137,7 +137,9 @@ gh repo clone trewq34/orca-delegation-guide ~/git/orca-delegation-guide
 The installer puts a short block that names the guide into `AGENTS.md`. If there is no `CLAUDE.md`, it creates one with the single line `@AGENTS.md`, so Claude loads the block and the rest of `AGENTS.md` through that import. `CLAUDE.md` is created with the block itself in these cases:
 
 - `AGENTS.md` cannot be given the block: it is a link to a file elsewhere, not an ordinary file, or a file you cannot read and write, its marker lines are damaged, or writing it fails.
-- The installer runs with `--local-only`.
+- The installer runs with `--local-only`. An existing `CLAUDE.md` that holds nothing but imports, `AGENTS.md` among them, stays that way; to change that, delete it and run the installer again.
+
+If a run stops before `CLAUDE.md` has become the import, the file keeps the block, and a later run does not turn it into the import.
 
 A `CLAUDE.md` that is already there gets the block itself too, unless it holds nothing but imports, `AGENTS.md` is one of them and `AGENTS.md` can be given the block. The installer says what it did with each file and names what it could not write.
 
