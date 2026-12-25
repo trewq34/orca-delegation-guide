@@ -4,7 +4,7 @@ What is connected, when to use each thing, and what it costs. Written on 2026-12
 
 ## MCP servers and when to use them
 
-MCP servers for agents in Orca live in one place: Orca's own settings. Orca signs in to each server once and hands it to every agent it starts, so do not add a server to an agent's own config or to a `.mcp.json` in the repository. The servers this guide uses are listed in `mcp-servers.json` in this folder. Nothing loads that file by itself; `setup.md` (step 4) says how to add its servers to Orca, and `check.sh` compares Orca's list with it. List what Orca has with:
+MCP servers for agents in Orca live in one place: Orca's own settings. Orca signs in to each server once and hands it to every agent it starts, so do not add a server to an agent's own config or to a `.mcp.json` in the repository. A server that only one repository needs is added there too, and offered to that repository alone (`setup.md`, step 4). The servers this guide uses are listed in `mcp-servers.json` in this folder. Nothing loads that file by itself; `setup.md` (step 4) says how to add its servers to Orca, and `check.sh` compares Orca's list with it. List what Orca has with:
 
 ```sh
 "${ORCA_CLI_COMMAND:-orca}" mcp list --json
